@@ -22,7 +22,7 @@ jobs:
 
   # The iPad/iPhone app (ios/). Needs a Mac: builds it and runs its unit tests in an iPad simulator.
   ios:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
