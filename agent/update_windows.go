@@ -42,16 +42,14 @@ type updateOptions struct {
 // update looks for a newer release and, after asking, downloads and runs its installer. It never installs anything
 // without a "yes" (from the person at the PC, or -yes on the command line).
 func update(opts updateOptions) error {
-	src := sourceFromEnvironment()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
-	tag, err := src.latestVersion(ctx)
+	latest, newer, err := checkForUpdate(ctx)
 	if err != nil {
 		return err
 	}
-	latest := strings.TrimPrefix(tag, "v")
-	if !isNewer(latest, version) {
+	if !newer {
 		report("FullControl agent", fmt.Sprintf("FullControl agent %s is up to date (the newest release is %s).", version, latest), false)
 		return nil
 	}
@@ -87,11 +85,34 @@ func update(opts updateOptions) error {
 		return err
 	}
 
+	if err := startUpdate(ctx, latest, false); err != nil {
+		return err
+	}
+	if hasConsole {
+		fmt.Fprintf(consoleOut, "Installing FullControl agent %s. The agent restarts in a few seconds.\n", latest)
+	}
+	return nil
+}
+
+// checkForUpdate asks GitHub for the newest release and says whether it is newer than this program.
+func checkForUpdate(ctx context.Context) (latest string, newer bool, err error) {
+	tag, err := sourceFromEnvironment().latestVersion(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	latest = strings.TrimPrefix(tag, "v")
+	return latest, isNewer(latest, version), nil
+}
+
+// startUpdate downloads the installer of release `latest`, checks it, and starts it. The installer replaces this very
+// program, so it runs on its own after we exit: detached, with a progress window and no questions. It stops the
+// service, installs, and starts the service again, keeping the pairing. With reopen it also opens the app again.
+func startUpdate(ctx context.Context, latest string, reopen bool) error {
 	dir, err := os.MkdirTemp("", "fullcontrol-update-")
 	if err != nil {
 		return err
 	}
-	installer, err := src.downloadInstaller(ctx, tag, dir)
+	installer, err := sourceFromEnvironment().downloadInstaller(ctx, "v"+latest, dir)
 	if err != nil {
 		os.RemoveAll(dir)
 		return err
@@ -101,18 +122,16 @@ func update(opts updateOptions) error {
 		os.RemoveAll(dir)
 		return err
 	}
-
-	// The installer replaces this very program, so it must run on its own after we exit: detached, with a progress window
-	// (/SILENT) and no questions. It stops the service, installs, and starts the service again, keeping the pairing.
-	cmd := exec.Command(installer, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS")
+	args := []string{"/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"}
+	if reopen {
+		args = append(args, "/launchapp=1")
+	}
+	cmd := exec.Command(installer, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000008 | 0x00000200} // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 	if err := cmd.Start(); err != nil {
 		os.RemoveAll(dir)
 		return fmt.Errorf("could not start the installer: %w", err)
 	}
 	cmd.Process.Release()
-	if hasConsole {
-		fmt.Fprintf(consoleOut, "Installing FullControl agent %s. The agent restarts in a few seconds.\n", latest)
-	}
 	return nil
 }

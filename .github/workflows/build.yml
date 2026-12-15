@@ -245,7 +245,7 @@ jobs:
           if (-not (Test-Path "$app\unins000.exe")) { Fail 'no uninstaller' }
           if ((sc.exe query FullControlAgent | Out-String) -notmatch 'RUNNING') { Fail 'service is not running after setup' }
           if ((sc.exe qc FullControlAgent | Out-String) -notmatch 'AUTO_START') { Fail 'service does not start at boot' }
-          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\FullControl pairing code.lnk")) { Fail 'no Start menu entry for the pairing code' }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\FullControl.lnk")) { Fail 'no Start menu entry for the app' }
           $uninstallKey = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
             Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -like 'FullControl agent*' }
           if (-not $uninstallKey) { Fail 'not listed in Apps and features' }
@@ -330,3 +330,60 @@ jobs:
           $u = Start-Process "$env:ProgramFiles\FullControl\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
           if ($failures.Count -gt 0) { Write-Host "`n$($failures.Count) problem(s):"; $failures | ForEach-Object { Write-Host " - $_" }; exit 1 }
           exit 0
+
+  # The app window: opens the real program the way a double-click does, checks that its page answers, and takes a
+  # screenshot of the desktop so the look can be reviewed.
+  app-window-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - name: Open the window
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $failures = @()
+          function Fail($m) { Write-Host "FAILED: $m"; $script:failures += $m }
+          Push-Location agent
+          go build -ldflags "-H=windowsgui -X main.version=9.9" -o ..\dist\fullcontrol-agent.exe .
+          Pop-Location
+          $urlFile = Join-Path $env:RUNNER_TEMP 'gui-url.txt'
+          Remove-Item $urlFile -ErrorAction SilentlyContinue
+          $env:FULLCONTROL_GUI_URLFILE = $urlFile
+          $p = Start-Process .\dist\fullcontrol-agent.exe -ArgumentList 'gui' -PassThru
+          $deadline = (Get-Date).AddSeconds(60)
+          while (-not (Test-Path $urlFile) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+          if (-not (Test-Path $urlFile)) { Fail 'the window did not start' } else {
+            $url = (Get-Content $urlFile -Raw).Trim()
+            Write-Host "page: $($url -replace '/[0-9a-f]{32}/', '/<secret>/')"
+            $state = Invoke-RestMethod "${url}api/state"
+            Write-Host ($state | ConvertTo-Json -Compress)
+            if ($state.version -ne '9.9') { Fail "state shows version $($state.version)" }
+            if ($state.installed) { Fail 'a fresh runner should not have the service installed' }
+            $page = (Invoke-WebRequest "$url" -UseBasicParsing).Content
+            if ($page -notmatch 'Pair a phone') { Fail 'the page is missing its content' }
+            try { Invoke-WebRequest "${url}api/pairing.png" -UseBasicParsing | Out-Null; Fail 'pairing code offered although nothing is set up' } catch { }
+            # the same address without the secret, and with a foreign Host header, must be refused
+            $base = ($url -replace '/[0-9a-f]{32}/$', '')
+            try { Invoke-WebRequest "$base/api/state" -UseBasicParsing | Out-Null; Fail 'answered without the secret' } catch { }
+            Start-Sleep -Seconds 6   # let the window draw
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save("$env:GITHUB_WORKSPACE\app-window.png")
+            if ($p.HasExited) { Fail "the window closed by itself (exit code $($p.ExitCode))" }
+          }
+          Get-Process fullcontrol-agent -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($failures.Count -gt 0) { Write-Host "`n$($failures.Count) problem(s):"; $failures | ForEach-Object { Write-Host " - $_" }; exit 1 }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-window
+          path: app-window.png
+          if-no-files-found: ignore
+          retention-days: 3

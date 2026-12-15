@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +30,8 @@ import app.fullcontrol.data.Pc
 fun HomeScreen(vm: MainViewModel) {
     // Check every PC whenever the app comes to the front.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshAll() }
+    // Look for a newer version once per opening of the app, quietly.
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (vm.update is UpdateState.Unknown) vm.checkForUpdate(quiet = true) }
 
     Page(
         "FullControl",
@@ -70,6 +73,9 @@ fun HomeScreen(vm: MainViewModel) {
             }
             item { FooterText("Tap a PC to control it.") }
         }
+        item { SectionHeader("This app") }
+        item { Grouped { UpdateRow(vm) } }
+        item { FooterText("FullControl ${vm.appVersion}. Updates come from the project's GitHub releases and are checked before you install them.") }
     }
 }
 
@@ -114,4 +120,46 @@ fun uptimeText(seconds: Long): String? {
         hours > 0 -> "${hours}h ${minutes}m"
         else -> "${minutes}m"
     }
+}
+
+@Composable
+private fun UpdateRow(vm: MainViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val state = vm.update
+    val (title, subtitle, action) = when (state) {
+        UpdateState.Unknown -> Triple("Check for updates", null, { vm.checkForUpdate() })
+        UpdateState.Checking -> Triple("Checking for updates…", null, null)
+        is UpdateState.UpToDate -> Triple("You have the newest version", "Version ${state.version}. Tap to check again.", { vm.checkForUpdate() })
+        is UpdateState.Available -> Triple("Version ${state.release.version} is available", "Tap to download it.", { vm.downloadUpdate() })
+        is UpdateState.Downloading -> Triple("Downloading ${state.release.version}…", null, null)
+        is UpdateState.Ready -> Triple("Install version ${state.release.version}", "Downloaded and checked. Tap to install.", { installUpdate(context, state.apk) })
+        is UpdateState.Failed -> Triple("Update problem", state.message + " Tap to try again.", { vm.checkForUpdate() })
+    }
+    ListRow(
+        title = title, subtitle = subtitle, onClick = action,
+        titleColor = if (state is UpdateState.Available || state is UpdateState.Ready) Hue.accent else Color.Unspecified,
+        leading = { Squircle(Icons.Rounded.Download, if (state is UpdateState.Failed) Hue.orange else Hue.accent) },
+        trailing = {
+            if (state is UpdateState.Checking || state is UpdateState.Downloading) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Hue.accent)
+            }
+        },
+    )
+}
+
+/** Hands the downloaded APK to Android's installer, first sending the person to the setting that lets this app do so. */
+private fun installUpdate(context: android.content.Context, apk: java.io.File) {
+    if (!context.packageManager.canRequestPackageInstalls()) {
+        context.startActivity(
+            android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${context.packageName}"))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        return
+    }
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
+    context.startActivity(
+        android.content.Intent(android.content.Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
 }

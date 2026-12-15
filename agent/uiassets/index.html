@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FullControl</title>
+<style>
+@font-face { font-family: "Inter"; font-weight: 400; src: url("inter-regular.ttf") format("truetype"); }
+@font-face { font-family: "Inter"; font-weight: 600; src: url("inter-semibold.ttf") format("truetype"); }
+:root {
+  --bg: #F2F2F7; --card: #FFFFFF; --text: #000000; --muted: #6C6C70; --line: #E5E5EA;
+  --accent: #5856D6; --green: #2AAE4A; --red: #FF3B30; --orange: #FF9500; --blue: #007AFF; --fill: #E9E9EF;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #000000; --card: #1C1C1E; --text: #FFFFFF; --muted: #98989F; --line: #38383A;
+          --accent: #5E5CE6; --green: #30D158; --red: #FF453A; --orange: #FF9F0A; --blue: #0A84FF; --fill: #2C2C2E; }
+}
+* { box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 400 15px/1.4 "Inter", "Segoe UI Variable", "Segoe UI", sans-serif; }
+body { display: flex; flex-direction: column; overflow: hidden; }
+main { flex: 1; overflow-y: auto; padding: 8px 20px 24px; }
+.wrap { max-width: 520px; margin: 0 auto; }
+h1 { font-size: 32px; line-height: 1.15; font-weight: 600; letter-spacing: -0.5px; margin: 18px 0 14px; }
+.section { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .3px; margin: 22px 16px 7px; }
+.footer { font-size: 13px; color: var(--muted); margin: 8px 16px 0; }
+.group { background: var(--card); border-radius: 12px; overflow: hidden; }
+.row { display: flex; align-items: center; gap: 12px; padding: 11px 16px; min-height: 52px; }
+.row + .row { border-top: 1px solid var(--line); margin-left: 0; }
+.row.tap { cursor: pointer; }
+.row.tap:hover { background: var(--fill); }
+.row .grow { flex: 1; min-width: 0; }
+.row .title { font-weight: 400; }
+.row .sub { color: var(--muted); font-size: 13px; }
+.row .value { color: var(--muted); text-align: right; }
+.squircle { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none; color: #fff; }
+.squircle svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.hero { padding: 22px 16px; text-align: center; }
+.hero .squircle { width: 64px; height: 64px; border-radius: 18px; margin: 0 auto 12px; }
+.hero .squircle svg { width: 36px; height: 36px; }
+.hero .name { font-size: 20px; font-weight: 600; }
+.status { display: inline-flex; align-items: center; gap: 7px; margin-top: 4px; font-weight: 600; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.btn { appearance: none; border: 0; border-radius: 12px; font: 600 16px "Inter", sans-serif; padding: 14px 18px; width: 100%;
+  background: var(--accent); color: #fff; cursor: pointer; margin-top: 14px; }
+.btn:hover { filter: brightness(1.08); } .btn:disabled { opacity: .45; cursor: default; }
+.btn.plain { background: var(--card); color: var(--accent); }
+.btn.danger { background: var(--card); color: var(--red); }
+.notice { border-radius: 12px; padding: 12px 16px; margin-top: 14px; background: var(--card); display: flex; gap: 10px; align-items: flex-start; }
+.notice.bad { color: var(--red); } .notice .bar { width: 4px; border-radius: 2px; align-self: stretch; background: currentColor; }
+.qr { background: #fff; border-radius: 12px; padding: 18px; display: grid; place-items: center; }
+.qr img { width: 100%; max-width: 330px; image-rendering: pixelated; -webkit-user-drag: none; }
+.qr .placeholder { color: #666; padding: 60px 10px; text-align: center; }
+nav { flex: none; display: flex; justify-content: center; gap: 4px; padding: 8px 12px 10px; background: var(--card); border-top: 1px solid var(--line); }
+nav button { appearance: none; border: 0; background: none; color: var(--muted); font: 600 11px "Inter", sans-serif; flex: 1; max-width: 140px;
+  display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 5px 0; border-radius: 10px; cursor: pointer; }
+nav button svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+nav button.on { color: var(--accent); }
+nav button:hover { background: var(--fill); }
+.spinner { width: 18px; height: 18px; border: 2.5px solid var(--fill); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.hidden { display: none !important; }
+.mono { font-variant-numeric: tabular-nums; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: grid; place-items: center; padding: 24px; }
+.modal .box { background: var(--card); border-radius: 16px; padding: 20px; max-width: 360px; width: 100%; }
+.modal h2 { margin: 0 0 6px; font-size: 18px; } .modal p { margin: 0 0 4px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main><div class="wrap">
+
+<section id="page-pc">
+  <h1>FullControl</h1>
+  <div class="group"><div class="hero">
+    <div class="squircle" style="background:var(--accent)"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
+    <div class="name" id="hostname">This PC</div>
+    <div class="status"><span class="dot" id="dot"></span><span id="status">Checking…</span></div>
+  </div></div>
+  <div id="notice-pc"></div>
+  <button class="btn" id="setup" onclick="post('install')">Set up this PC</button>
+  <div class="section">Details</div>
+  <div class="group">
+    <div class="row"><div class="grow title">Version</div><div class="value mono" id="version"></div></div>
+    <div class="row"><div class="grow title">Port</div><div class="value mono" id="port"></div></div>
+    <div class="row"><div class="grow title">Addresses</div><div class="value mono" id="hosts"></div></div>
+  </div>
+  <div class="footer">Phones connect over your home network or Tailscale. The agent starts with Windows, even before anyone signs in.</div>
+  <div class="section">Manage</div>
+  <div class="group">
+    <div class="row tap" onclick="post('open-log')"><div class="squircle" style="background:var(--blue)"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/></svg></div><div class="grow title">Open the log</div></div>
+    <div class="row tap" id="uninstall-row" onclick="askUninstall()"><div class="squircle" style="background:var(--red)"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></div><div class="grow title" style="color:var(--red)">Uninstall FullControl</div></div>
+  </div>
+</section>
+
+<section id="page-pair" class="hidden">
+  <h1>Pair a phone</h1>
+  <div class="qr"><img id="qr" alt="Pairing code" class="hidden"><div class="placeholder" id="qr-none">Set up this PC first, then the pairing code appears here.</div></div>
+  <div class="section">How</div>
+  <div class="group">
+    <div class="row"><div class="squircle" style="background:var(--accent)"><b>1</b></div><div class="grow">Open FullControl on the phone</div></div>
+    <div class="row"><div class="squircle" style="background:var(--accent)"><b>2</b></div><div class="grow">Tap <b>Add a PC</b>, then <b>Scan QR code</b></div></div>
+    <div class="row"><div class="squircle" style="background:var(--accent)"><b>3</b></div><div class="grow">Point the camera at this code</div></div>
+  </div>
+  <div class="footer">Anyone who scans this code can control this PC. Keep this window to yourself and close it when you are done.</div>
+</section>
+
+<section id="page-update" class="hidden">
+  <h1>Updates</h1>
+  <div class="group">
+    <div class="row"><div class="squircle" style="background:var(--green)" id="up-icon"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></div>
+      <div class="grow"><div class="title" id="up-title">Check for updates</div><div class="sub" id="up-sub"></div></div></div>
+  </div>
+  <div id="notice-update"></div>
+  <button class="btn hidden" id="up-install" onclick="post('update/install')">Install update</button>
+  <button class="btn plain" id="up-check" onclick="post('update/check')">Check for updates</button>
+  <div class="footer">Updates come from the project's GitHub releases. The download is checked against its published checksum, and the agent restarts for a few seconds. Phones stay paired.</div>
+</section>
+
+</div></main>
+
+<nav>
+  <button data-page="pc" class="on"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>This PC</button>
+  <button data-page="pair"><svg viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v6h-4M14 18v2"/></svg>Pair a phone</button>
+  <button data-page="update"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Updates<span id="badge"></span></button>
+</nav>
+
+<div class="modal hidden" id="confirm"><div class="box">
+  <h2>Uninstall FullControl?</h2>
+  <p>Your phones will no longer be able to reach this PC, and the pairing is deleted.</p>
+  <button class="btn danger" onclick="closeConfirm(); post('uninstall')">Uninstall</button>
+  <button class="btn plain" onclick="closeConfirm()">Cancel</button>
+</div></div>
+
+<script>
+const base = location.pathname.replace(/[^/]*$/, "");
+let st = null, page = "pc", qrShown = false, autoChecked = false;
+const $ = id => document.getElementById(id);
+
+async function post(path) {
+  try { await fetch(base + "api/" + path, { method: "POST" }); } catch (e) {}
+  poll();
+}
+function askUninstall() { $("confirm").classList.remove("hidden"); }
+function closeConfirm() { $("confirm").classList.add("hidden"); }
+
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.dataset.page));
+function show(p) {
+  page = p;
+  for (const id of ["pc", "pair", "update"]) $("page-" + id).classList.toggle("hidden", id !== p);
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.page === p));
+  if (p === "pair") loadQR(true);
+  if (p === "update" && st && !st.busy) post("update/check");
+}
+
+function loadQR(force) {
+  const ok = st && st.installed;
+  $("qr").classList.toggle("hidden", !ok);
+  $("qr-none").classList.toggle("hidden", !!ok);
+  if (ok && (force || !qrShown)) { $("qr").src = base + "api/pairing.png?" + Date.now(); qrShown = true; }
+}
+
+function notice(el, text, bad) {
+  el.innerHTML = text ? `<div class="notice ${bad ? "bad" : ""}"><div class="bar"></div><div>${text.replace(/</g, "&lt;")}</div></div>` : "";
+}
+
+function render() {
+  if (!st) return;
+  $("hostname").textContent = st.hostname || "This PC";
+  const dot = $("dot"), status = $("status");
+  if (st.busy) { dot.style.background = "var(--orange)"; status.textContent = st.busy; }
+  else if (!st.installed) { dot.style.background = "var(--orange)"; status.textContent = "Not set up"; }
+  else if (st.running) { dot.style.background = "var(--green)"; status.textContent = "Ready for your phone"; }
+  else { dot.style.background = "var(--red)"; status.textContent = "The agent is " + st.stateText; }
+  $("version").textContent = st.version;
+  $("port").textContent = st.port;
+  $("hosts").innerHTML = (st.hosts && st.hosts.length ? st.hosts : ["none found"]).join("<br>");
+  $("setup").classList.toggle("hidden", st.installed);
+  $("setup").disabled = !!st.busy;
+  $("uninstall-row").classList.toggle("hidden", !st.installed);
+  notice($("notice-pc"), st.error, true);
+  loadQR(false);
+
+  const u = st.update, title = $("up-title"), sub = $("up-sub"), icon = $("up-icon");
+  $("up-install").classList.toggle("hidden", !u.newer);
+  $("up-check").disabled = !!st.busy; $("up-install").disabled = !!st.busy;
+  $("badge").textContent = u.newer ? " ●" : "";
+  $("badge").style.color = "var(--red)";
+  if (st.busy && st.busy.startsWith("Looking")) { title.textContent = "Looking for updates…"; sub.textContent = ""; icon.style.background = "var(--accent)"; }
+  else if (st.busy && st.busy.startsWith("Downloading")) { title.textContent = st.busy; sub.textContent = "The agent restarts when it is done."; icon.style.background = "var(--accent)"; }
+  else if (u.error) { title.textContent = "Could not check"; sub.textContent = u.error; icon.style.background = "var(--orange)"; }
+  else if (u.newer) { title.textContent = "Version " + u.latest + " is available"; sub.textContent = "You have " + st.version + "."; icon.style.background = "var(--accent)"; }
+  else if (u.checked) { title.textContent = "You have the newest version"; sub.textContent = "Version " + st.version + "."; icon.style.background = "var(--green)"; }
+  else { title.textContent = "Check for updates"; sub.textContent = "You have version " + st.version + "."; icon.style.background = "var(--muted)"; }
+  notice($("notice-update"), st.error && page === "update" ? st.error : "", true);
+}
+
+async function poll() {
+  try {
+    st = await (await fetch(base + "api/state", { cache: "no-store" })).json();
+    render();
+    if (!autoChecked) { autoChecked = true; post("update/check"); } // look for a newer version once when the app opens
+  } catch (e) {}
+}
+poll();
+setInterval(poll, 1500);
+</script>
+</body>
+</html>

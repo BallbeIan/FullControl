@@ -11,14 +11,14 @@ requests carrying a secret the service generates at start and keeps in a folder 
 
 ```
 cd agent
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=1.4" -o dist/fullcontrol-agent.exe .
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=1.5" -o dist/fullcontrol-agent.exe .
 ```
 
 ## Installer (what users get)
 
 `agent/installer/fullcontrol.iss` (Inno Setup) packages the program as `FullControl-agent-Setup-<version>.exe`: installs to
 `C:\Program Files\FullControl`, runs `fullcontrol-agent.exe install -quiet` (service, firewall rule, token), adds Start menu
-entries (**FullControl pairing code**, uninstall), lists the app in Windows Settings > Apps, and offers to show the pairing QR
+entries (**FullControl**, uninstall), lists the app in Windows Settings > Apps, and offers to show the pairing QR
 code at the end. Uninstalling runs `uninstall -purge -quiet`. Running the installer again over an installed copy updates it and
 keeps the token, so phones stay paired. The program carries the icon, publisher and version (made by `go-winres` from
 `agent/winres/`, run before `go build`); the release workflow builds, signs (SignPath, when configured) and publishes it.
@@ -42,6 +42,16 @@ Double-click the .exe and choose Yes, or from an administrator terminal:
 
 CI runs this whole cycle on a Windows runner and checks that commands run as SYSTEM and the screen comes back through
 the helper. Not yet tried: the lock/sign-in screen, fast user switching, and multiple monitors.
+
+## The app window
+
+Opening **FullControl** (Start menu, or double-clicking the program) shows a window with three tabs: **This PC** (is the agent
+running, version, port, addresses, set up or uninstall, open the log), **Pair a phone** (the QR code) and **Updates** (looks when
+it opens, installs on a click). It asks Windows for administrator permission when it opens, because the token it needs for the
+QR code is readable only by administrators. The window is a Microsoft Edge WebView2 view (part of Windows 10 and 11) showing a
+page served by the program itself on a random local port: only reachable from this PC, with a secret in the address, and with
+the Host and Origin headers checked (`gui.go`, `gui_test.go`). Without WebView2 it falls back to an Edge app window. The old
+terminal commands (`install`, `uninstall`, `status`, `pair`, `update`) still work.
 
 ## Speed test
 

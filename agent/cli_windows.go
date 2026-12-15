@@ -157,6 +157,8 @@ func runCommand(name string, args []string) int {
 		err = uninstall(*purge)
 	case "status", "pair":
 		err = status(*port)
+	case "gui":
+		return runGUI()
 	case "update":
 		err = update(updateOptions{checkOnly: *checkOnly, assumeYes: *assumeYes})
 	default:

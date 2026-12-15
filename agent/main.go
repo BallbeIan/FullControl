@@ -90,22 +90,9 @@ func runAgent(args []string) {
 	}
 	setupLogging(dir)
 
-	// Started by double-clicking: offer the proper setup instead of a program that stops when the window closes.
+	// Started by double-clicking (or from the Start menu): open the app window instead of a program that stops when closed.
 	if !hasConsole && len(args) == 0 {
-		if installed, _ := serviceState(); installed {
-			if askYesNo("FullControl agent", "The FullControl agent is already installed and starts with Windows.\n\nShow the QR code for pairing a phone? (Windows will ask for administrator permission.)") {
-				if err := relaunchElevated("status"); err != nil {
-					fatal(err)
-				}
-			}
-			return
-		}
-		if askYesNo("FullControl agent", "Install the FullControl agent so it starts with Windows, even before anyone signs in?\n\nWindows will ask for your permission (administrator) to set this up.\n\nChoose No to just run it once without installing.") {
-			if err := relaunchElevated("install"); err != nil {
-				fatal(err)
-			}
-			return
-		}
+		os.Exit(runGUI())
 	}
 
 	token, err := loadOrCreateToken(filepath.Join(dir, "token.txt"))

@@ -71,7 +71,7 @@ func streamHandler(src screenSource) http.Handler {
 		defer stop()
 		frames := make(chan []byte, 1)
 		stats := &streamStats{}
-		go produceFrames(ctx, src, first, width, quality, time.Second/time.Duration(fps), frames, stats, flow)
+		go produceFrames(ctx, src, first, r.URL.Query().Get("tiles") == "1", width, quality, time.Second/time.Duration(fps), frames, stats, flow)
 
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Cache-Control", "no-store")
@@ -149,8 +149,9 @@ func (s *streamStats) log(sent int, took time.Duration, flow *streamFlow) {
 
 var crcTable = crc32.MakeTable(crc32.Castagnoli) // uses the CPU's own checksum instruction
 
-func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, width, quality int, interval time.Duration, out chan []byte, stats *streamStats, flow *streamFlow) {
+func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, tiles bool, width, quality int, interval time.Duration, out chan []byte, stats *streamStats, flow *streamFlow) {
 	var buf bytes.Buffer
+	var sentImg *image.RGBA // tiles mode: the picture the phone has now
 	var lastSum uint32
 	var lastSent time.Time
 	haveLast := false
@@ -159,6 +160,9 @@ func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, wid
 	for ctx.Err() == nil {
 		if flow != nil && !flow.waitForRoom(ctx) {
 			return
+		}
+		for tiles && len(out) > 0 && ctx.Err() == nil { // never skip a packet: the next one builds on it
+			sleepCtx(ctx, 4*time.Millisecond)
 		}
 		began := time.Now()
 		useWidth, useQuality := width, quality
@@ -183,29 +187,67 @@ func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, wid
 		if img.Bounds().Dx() > useWidth {
 			img = scaleTo(img, useWidth)
 		}
-		sum := crc32.Checksum(img.Pix, crcTable)
-		if haveLast && sum == lastSum && time.Since(lastSent) < 2*time.Second {
-			img = nil
-			sleepCtx(ctx, max(interval-time.Since(began), 15*time.Millisecond))
-			continue
-		}
 		encodeStart := time.Now()
-		buf.Reset()
-		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: useQuality}); err != nil {
-			return
+		var data []byte
+		var sum uint32
+		if tiles {
+			var packet []byte
+			var err error
+			switch {
+			case sentImg == nil || sentImg.Bounds() != img.Bounds():
+				packet, err = wholeJPEG(&buf, img, useQuality)
+			default:
+				rect, changed := changedRect(sentImg, img)
+				switch {
+				case !changed && time.Since(lastSent) < 2*time.Second:
+					img = nil
+					sleepCtx(ctx, max(interval-time.Since(began), 8*time.Millisecond))
+					continue
+				case !changed:
+					packet, err = tilePacket(img, image.Rectangle{}, useQuality) // heartbeat
+				case float64(rect.Dx()*rect.Dy()) > wholeShare*float64(img.Bounds().Dx()*img.Bounds().Dy()):
+					packet, err = wholeJPEG(&buf, img, useQuality)
+				default:
+					packet, err = tilePacket(img, rect, useQuality)
+				}
+			}
+			if err != nil {
+				return
+			}
+			sentImg = copyImage(sentImg, img)
+			data = packet
+		} else {
+			sum = crc32.Checksum(img.Pix, crcTable)
+			if haveLast && sum == lastSum && time.Since(lastSent) < 2*time.Second {
+				img = nil
+				sleepCtx(ctx, max(interval-time.Since(began), 15*time.Millisecond))
+				continue
+			}
+			packet, err := wholeJPEG(&buf, img, useQuality)
+			if err != nil {
+				return
+			}
+			data = packet
 		}
 		stats.encode += time.Since(encodeStart)
 		stats.frames++
-		data := append([]byte(nil), buf.Bytes()...)
-		// Keep only the newest picture waiting: if the previous one has not gone out yet, it is stale, so drop it.
-		select {
-		case out <- data:
-		default:
+		if tiles { // every packet matters: wait for the sender rather than replace it
 			select {
-			case <-out:
-			default:
+			case out <- data:
+			case <-ctx.Done():
+				return
 			}
-			out <- data
+		} else {
+			// Keep only the newest picture waiting: if the previous one has not gone out yet, it is stale, so drop it.
+			select {
+			case out <- data:
+			default:
+				select {
+				case <-out:
+				default:
+				}
+				out <- data
+			}
 		}
 		lastSum, lastSent, haveLast = sum, time.Now(), true
 		img = nil
@@ -374,4 +416,12 @@ func speedTestHandler() http.Handler {
 			}
 		}
 	})
+}
+
+func wholeJPEG(buf *bytes.Buffer, img *image.RGBA, quality int) ([]byte, error) {
+	buf.Reset()
+	if err := jpeg.Encode(buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), buf.Bytes()...), nil
 }

@@ -39,20 +39,26 @@ RestartApplications=no
 Source: "..\..\dist\fullcontrol-agent.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\FullControl pairing code"; Filename: "{app}\fullcontrol-agent.exe"; Parameters: "pair"; Comment: "Show the QR code that adds this PC to the FullControl phone app"
-Name: "{autoprograms}\Check for FullControl updates"; Filename: "{app}\fullcontrol-agent.exe"; Parameters: "update"; Comment: "Look for a newer version of the FullControl agent and install it"
+Name: "{autoprograms}\FullControl"; Filename: "{app}\fullcontrol-agent.exe"; Comment: "Pair a phone, check for updates and manage this PC's FullControl agent"
 Name: "{autoprograms}\Uninstall FullControl agent"; Filename: "{uninstallexe}"
 
 [Run]
 ; Registers and starts the Windows service, the firewall rule and the token/certificate. -quiet: the installer talks to the user, not the agent.
 Filename: "{app}\fullcontrol-agent.exe"; Parameters: "install -quiet"; StatusMsg: "Installing the FullControl service..."; Flags: runhidden waituntilterminated
-Filename: "{app}\fullcontrol-agent.exe"; Parameters: "pair"; Description: "Show the QR code to add this PC to the phone app"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\fullcontrol-agent.exe"; Description: "Open FullControl to pair a phone"; Flags: postinstall nowait skipifsilent
+; After an update started from the app itself (it passes /launchapp=1), open the app again.
+Filename: "{app}\fullcontrol-agent.exe"; Flags: nowait; Check: ReopenApp
 
 [UninstallRun]
 ; Removes the service, the firewall rule, and the token and certificate.
 Filename: "{app}\fullcontrol-agent.exe"; Parameters: "uninstall -purge -quiet"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveFullControlService"
 
 [Code]
+function ReopenApp: Boolean;
+begin
+  Result := ExpandConstant('{param:launchapp|0}') = '1';
+end;
+
 // Updating over an installed copy: the running service holds the program file, so stop it (and its helper) first.
 // `install -quiet` starts it again afterwards and keeps the existing pairing.
 procedure CurStepChanged(CurStep: TSetupStep);

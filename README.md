@@ -18,12 +18,12 @@ Get the files from the [latest release](../../releases/latest):
 
 1. **Phone:** download `FullControl-<version>.apk` on your Android phone (Android 10 or newer) and open it.
 2. **Windows PC (10 or 11, 64-bit):** download `FullControl-agent-Setup-<version>.exe` and run it. It installs the agent as a
-   Windows service that starts when the PC boots, adds a Start menu entry **FullControl pairing code**, and shows a **QR code**.
+   Windows service that starts when the PC boots, adds a Start menu entry **FullControl** (the app window), and opens it so you can pair a phone with a **QR code**.
 3. **Pair:** in the phone app choose **Add a PC**, then **Scan QR code**. The PC is added with nothing to type. To show the
-   code again later, open **FullControl pairing code** from the Start menu. It contains the PC's secret token, so only show it
+   code again later, open **FullControl** from the Start menu and go to **Pair a phone**. It contains the PC's secret token, so only show it
    to your own phone. The camera is used only for this scan, and no pictures are kept.
 
-To update the agent later, open **Check for FullControl updates** from the Start menu (it asks before installing, and your phone stays paired). To remove the agent, uninstall **FullControl agent** in Windows Settings, Apps. That also deletes its token, so phones that were
+To update the phone app, open it and tap **Check for updates** at the bottom of the home screen (it also tells you when one is available); Android asks you to confirm the install, and the first time sends you to the setting that allows FullControl to install apps. To update the agent later, open **FullControl** from the Start menu and go to the **Updates** tab (your phone stays paired). To remove the agent, uninstall **FullControl agent** in Windows Settings, Apps. That also deletes its token, so phones that were
 paired with it stop working. To reach your PCs away from home, install [Tailscale](https://tailscale.com) on the PC and the phone;
 the agent accepts connections only from your local network and Tailscale. A PC that is asleep or off cannot be reached.
 

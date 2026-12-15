@@ -155,7 +155,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
      */
     fun openScreenStream(pc: Pc, width: Int, quality: Int = 60): ScreenStream {
         // An unchanged screen is sent again only every 2 seconds, so a quiet 8 seconds means the connection is dead.
-        val connection = open(pc, "GET", "/screen/stream?width=$width&quality=$quality&fps=30&ack=1", readTimeoutMs = 8_000)
+        val connection = open(pc, "GET", "/screen/stream?width=$width&quality=$quality&fps=30&ack=1&tiles=1", readTimeoutMs = 8_000)
         try {
             when (val code = connection.responseCode) {
                 200 -> {

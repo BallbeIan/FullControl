@@ -29,6 +29,7 @@ import app.fullcontrol.data.ShortcutStore
 import app.fullcontrol.net.AgentClient
 import app.fullcontrol.net.AgentError
 import app.fullcontrol.net.AgentInfo
+import app.fullcontrol.net.AppUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -69,6 +70,17 @@ data class AddState(
     val error: String? = null,
 )
 
+/** Where the app's own update is: nothing known yet, looking, up to date, a newer version, downloading, or failed. */
+sealed interface UpdateState {
+    data object Unknown : UpdateState
+    data object Checking : UpdateState
+    data class UpToDate(val version: String) : UpdateState
+    data class Available(val release: AppUpdater.Release) : UpdateState
+    data class Downloading(val release: AppUpdater.Release) : UpdateState
+    data class Ready(val release: AppUpdater.Release, val apk: java.io.File) : UpdateState
+    data class Failed(val message: String) : UpdateState
+}
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = PcStore(app)
     private val client = AgentClient()
@@ -79,6 +91,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var add by mutableStateOf(AddState())
         private set
+
+    // ---- The app's own updates ----
+
+    private val updater = AppUpdater()
+    var update by mutableStateOf<UpdateState>(UpdateState.Unknown)
+        private set
+
+    /** The version of this app, for example "1.4". */
+    val appVersion: String = app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "?"
+
+    /** Asks GitHub for the newest release. [quiet] checks (the automatic one when the app opens) don't show errors. */
+    fun checkForUpdate(quiet: Boolean = false) {
+        if (update is UpdateState.Checking || update is UpdateState.Downloading) return
+        val before = update
+        update = UpdateState.Checking
+        viewModelScope.launch {
+            update = try {
+                val latest = withContext(Dispatchers.IO) { updater.latest() }
+                if (AppUpdater.isNewer(latest.version, appVersion)) UpdateState.Available(latest) else UpdateState.UpToDate(appVersion)
+            } catch (e: AppUpdater.UpdateException) {
+                if (quiet) (if (before is UpdateState.Checking) UpdateState.Unknown else before) else UpdateState.Failed(e.message ?: "Could not check for updates.")
+            }
+        }
+    }
+
+    /** Downloads the update (checking it against its checksum); the screen then offers to install it. */
+    fun downloadUpdate() {
+        val available = update as? UpdateState.Available ?: return
+        update = UpdateState.Downloading(available.release)
+        viewModelScope.launch {
+            update = try {
+                val dir = java.io.File(getApplication<Application>().cacheDir, "updates")
+                UpdateState.Ready(available.release, withContext(Dispatchers.IO) { updater.download(available.release, dir) })
+            } catch (e: AppUpdater.UpdateException) {
+                UpdateState.Failed(e.message ?: "The download failed.")
+            }
+        }
+    }
 
     // ---- Navigation ----
 

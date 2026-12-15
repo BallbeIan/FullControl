@@ -1,6 +1,6 @@
 package app.fullcontrol.ui
 
-import android.graphics.BitmapFactory
+import app.fullcontrol.net.FrameAssembler
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.platform.LocalConfiguration
@@ -145,6 +145,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                     var counted = 0
                     var countedBytes = 0L
                     var since = SystemClock.elapsedRealtime()
+                    val assembler = FrameAssembler() // new per connection: the first message is always a whole picture
                     vm.screenFrames(pc, width).collect { picture ->
                         val bytes = picture.bytes
                         counted++
@@ -160,7 +161,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                             countedBytes = 0
                             since = now
                         }
-                        val bitmap = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                        val bitmap = withContext(Dispatchers.Default) { assembler.apply(bytes) }
                         if (bitmap != null) {
                             frame = bitmap.asImageBitmap()
                             problem = null
