@@ -86,12 +86,12 @@ func showQRWindow(title, caption string, matrix [][]bool) error {
 	}
 	header := bitmapInfoHeader{Size: uint32(unsafe.Sizeof(bitmapInfoHeader{})), Width: int32(side), Height: -int32(side), Planes: 1, BitCount: 32}
 
-	const margin, captionHeight = 20, 150
+	const margin, captionHeight = 20, 220
 	clientW, clientH := side+2*margin, margin+side+captionHeight
 
 	white, _, _ := procGetStockObject.Call(0) // WHITE_BRUSH
-	font, _, _ := procCreateFont.Call(uintptr(^uint(21)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(utf16Ptr("Segoe UI"))))
-	// ^uint(21) is -22 as a 32-bit height: about 16 points
+	font, _, _ := procCreateFont.Call(uintptr(^uint(16)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(utf16Ptr("Segoe UI"))))
+	// ^uint(16) is -17 as a 32-bit height: a size that fits long captions
 
 	paint := func(hwnd uintptr) {
 		var ps paintStruct
