@@ -1,23 +1,23 @@
 package main
 
 import (
-	"bytes"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
-	"unicode/utf16"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
 )
 
 const (
-	taskName     = "FullControlAgent"
 	firewallName = "FullControlAgent"
 	exeName      = "fullcontrol-agent.exe"
 )
@@ -35,75 +35,63 @@ func output(name string, args ...string) (string, error) {
 	return string(out), err
 }
 
-func taskExists() bool {
-	_, err := output("schtasks", "/query", "/tn", taskName)
-	return err == nil
-}
-
-// taskXML describes the scheduled task that starts the agent when the user signs in. It runs with the user's own
-// session (needed for screen and input) at the highest level they have (so input reaches administrator windows), never
-// stops it after the default 72 hours, and restarts it if it ever crashes.
-func taskXML(account, exePath string, port int) string {
-	esc := func(s string) string {
-		var b bytes.Buffer
-		xml.EscapeText(&b, []byte(s))
-		return b.String()
+// serviceState says whether the service is installed and what it is doing. It asks for the least permission
+// possible, so it works for ordinary users too.
+func serviceState() (installed bool, state svc.State) {
+	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return false, 0
 	}
-	return `<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>FullControl agent: lets the FullControl phone app control this PC.</Description></RegistrationInfo>
-  <Triggers>
-    <LogonTrigger><Enabled>true</Enabled><UserId>` + esc(account) + `</UserId></LogonTrigger>
-  </Triggers>
-  <Principals>
-    <Principal id="Author"><UserId>` + esc(account) + `</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal>
-  </Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
-    <AllowStartOnDemand>true</AllowStartOnDemand>
-    <Enabled>true</Enabled>
-    <Hidden>false</Hidden>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>7</Priority>
-    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
-  </Settings>
-  <Actions Context="Author">
-    <Exec><Command>` + esc(exePath) + `</Command><Arguments>-port ` + strconv.Itoa(port) + `</Arguments></Exec>
-  </Actions>
-</Task>
-`
+	defer windows.CloseServiceHandle(manager)
+	name, _ := windows.UTF16PtrFromString(serviceName)
+	service, err := windows.OpenService(manager, name, windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return false, 0
+	}
+	defer windows.CloseServiceHandle(service)
+	var st windows.SERVICE_STATUS
+	if err := windows.QueryServiceStatus(service, &st); err != nil {
+		return true, 0
+	}
+	return true, svc.State(st.CurrentState)
 }
 
-// portInTask reads the port back out of an installed task's definition.
+func stateText(state svc.State) string {
+	switch state {
+	case svc.Running:
+		return "running"
+	case svc.Stopped:
+		return "stopped"
+	case svc.StartPending:
+		return "starting"
+	case svc.StopPending:
+		return "stopping"
+	}
+	return "in an unknown state"
+}
+
+// needAdmin makes sure we have administrator rights. With a terminal it says so; without one (double-clicked) it asks
+// Windows for them and starts this command again elevated, in which case the caller should stop.
+func needAdmin(args ...string) (proceed bool, err error) {
+	if isAdmin() {
+		return true, nil
+	}
+	if hasConsole {
+		return false, errors.New("run this in a terminal opened with \"Run as administrator\", or double-click the .exe")
+	}
+	return false, relaunchElevated(args...)
+}
+
 var portPattern = regexp.MustCompile(`-port (\d+)`)
 
-func portInTask() (int, bool) {
-	out, err := output("schtasks", "/query", "/tn", taskName, "/xml")
-	if err != nil {
-		return 0, false
-	}
-	if m := portPattern.FindStringSubmatch(out); m != nil {
+// portOf reads the port out of the service's command line.
+func portOf(commandLine string) (int, bool) {
+	if m := portPattern.FindStringSubmatch(commandLine); m != nil {
 		if n, err := strconv.Atoi(m[1]); err == nil {
 			return n, true
 		}
 	}
 	return 0, false
-}
-
-// writeUTF16 saves text as UTF-16 with a byte order mark, which is what Task Scheduler wants for XML files.
-func writeUTF16(path, text string) error {
-	units := utf16.Encode([]rune(text))
-	buf := make([]byte, 0, 2+len(units)*2)
-	buf = append(buf, 0xFF, 0xFE)
-	for _, u := range units {
-		buf = append(buf, byte(u), byte(u>>8))
-	}
-	return os.WriteFile(path, buf, 0o600)
 }
 
 func copyFile(from, to string) error {
@@ -122,35 +110,73 @@ func copyFile(from, to string) error {
 	return last
 }
 
-// install copies the agent to Program Files, lets the phone's networks through the firewall, registers the sign-in
-// task, and starts it. It needs administrator rights; without them it asks Windows for them and runs again.
+func samePath(a, b string) bool {
+	ai, err1 := os.Stat(a)
+	bi, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(ai, bi)
+}
+
+// stopAndWait stops the service and waits (up to 20 seconds) until it has really stopped.
+func stopAndWait(s *mgr.Service) {
+	st, err := s.Query()
+	if err != nil || st.State == svc.Stopped {
+		return
+	}
+	s.Control(svc.Stop)
+	for i := 0; i < 40; i++ {
+		if st, err = s.Query(); err != nil || st.State == svc.Stopped {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// killStrays ends leftover agent or helper processes (but never this one), so files can be replaced.
+func killStrays() {
+	output("taskkill", "/f", "/fi", fmt.Sprintf("PID ne %d", os.Getpid()), "/im", exeName)
+}
+
+// lockDown limits a folder to SYSTEM and administrators (by their well-known IDs, so it works in any language).
+func lockDown(dir string) error {
+	out, err := output("icacls", dir, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/T")
+	if err != nil {
+		return fmt.Errorf("could not restrict %s: %s", dir, out)
+	}
+	return nil
+}
+
+// install copies the agent to Program Files, restricts its settings folder, opens the firewall for the phone's
+// networks, registers the Windows service (starts at boot, restarts itself if it fails) and starts it.
 func install(port int) error {
-	if !isAdmin() {
-		if hasConsole {
-			return errors.New("run this in a terminal opened with \"Run as administrator\", or double-click the .exe and answer Yes")
+	if ok, err := needAdmin(installArgs(port)...); !ok {
+		return err
+	}
+	manager, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer manager.Disconnect()
+
+	existing, _ := manager.OpenService(serviceName)
+	if existing != nil {
+		defer existing.Close()
+		if port == 0 {
+			if cfg, err := existing.Config(); err == nil {
+				port, _ = portOf(cfg.BinaryPathName)
+			}
 		}
-		args := []string{"install"}
-		if port != 0 {
-			args = append(args, "-port", strconv.Itoa(port))
-		}
-		return relaunchElevated(args...)
+		stopAndWait(existing)
 	}
 	if port == 0 {
 		port = defaultPort
-		if p, ok := portInTask(); ok {
-			port = p
-		}
 	}
+	killStrays()
 
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	target := filepath.Join(installDir(), exeName)
-
-	// Stop an older copy first, if there is one (but never ourselves).
-	output("schtasks", "/end", "/tn", taskName)
-	output("taskkill", "/f", "/fi", fmt.Sprintf("PID ne %d", os.Getpid()), "/im", exeName)
 	if err := os.MkdirAll(installDir(), 0o755); err != nil {
 		return err
 	}
@@ -160,9 +186,13 @@ func install(port int) error {
 		}
 	}
 
-	// Make the token and certificate now, so they can be shown straight away.
-	dir, err := configDir("")
-	if err != nil {
+	// The token and certificate: made now, so they can be shown straight away. The folder is locked down first so
+	// they are never readable by ordinary users.
+	dir := serviceConfigDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := lockDown(dir); err != nil {
 		return err
 	}
 	token, err := loadOrCreateToken(filepath.Join(dir, "token.txt"))
@@ -180,73 +210,109 @@ func install(port int) error {
 		return fmt.Errorf("could not add the firewall rule: %s", out)
 	}
 
-	account := os.Getenv("USERDOMAIN") + `\` + os.Getenv("USERNAME")
-	if u, err := user.Current(); err == nil {
-		account = u.Username
+	commandLine := fmt.Sprintf(`"%s" service -port %d`, target, port)
+	var service *mgr.Service
+	if existing != nil {
+		cfg, err := existing.Config()
+		if err != nil {
+			return err
+		}
+		cfg.BinaryPathName = commandLine
+		cfg.StartType = mgr.StartAutomatic
+		if err := existing.UpdateConfig(cfg); err != nil {
+			return fmt.Errorf("could not update the service: %w", err)
+		}
+		service = existing
+	} else {
+		service, err = manager.CreateService(serviceName, target, mgr.Config{
+			StartType:   mgr.StartAutomatic,
+			DisplayName: "FullControl agent",
+			Description: "Lets the FullControl phone app monitor and control this PC. Starts at boot.",
+		}, "service", "-port", strconv.Itoa(port))
+		if err != nil {
+			return fmt.Errorf("could not create the service: %w", err)
+		}
+		defer service.Close()
 	}
-	xmlPath := filepath.Join(os.TempDir(), "fullcontrol-task.xml")
-	if err := writeUTF16(xmlPath, taskXML(account, target, port)); err != nil {
-		return err
+	service.SetRecoveryActions([]mgr.RecoveryAction{
+		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
+		{Type: mgr.ServiceRestart, Delay: 30 * time.Second},
+	}, 86400)
+	service.SetRecoveryActionsOnNonCrashFailures(true)
+	if err := service.Start(); err != nil && !strings.Contains(err.Error(), "already running") {
+		return fmt.Errorf("installed, but the service did not start: %w", err)
 	}
-	defer os.Remove(xmlPath)
-	if out, err := output("schtasks", "/create", "/tn", taskName, "/xml", xmlPath, "/f"); err != nil {
-		return fmt.Errorf("could not create the start-up task: %s", out)
-	}
-	// Start it now too, so there is no need to sign out and in.
-	output("schtasks", "/run", "/tn", taskName)
+	output("schtasks", "/delete", "/tn", "FullControlAgent", "/f") // from an early test version that used a sign-in task
 
 	report("FullControl agent",
-		"Installed. The agent starts every time "+account+" signs in to Windows, and is starting now.\n\n"+pairingInfo(token, fingerprint, port), false)
+		"Installed. The agent is a Windows service: it starts when the PC boots, even before anyone signs in, and is running now.\n\n"+
+			pairingInfo(token, fingerprint, port), false)
 	return nil
 }
 
-func samePath(a, b string) bool {
-	ai, err1 := os.Stat(a)
-	bi, err2 := os.Stat(b)
-	return err1 == nil && err2 == nil && os.SameFile(ai, bi)
+func installArgs(port int) []string {
+	args := []string{"install"}
+	if port != 0 {
+		args = append(args, "-port", strconv.Itoa(port))
+	}
+	return args
 }
 
-// uninstall removes the sign-in task, the firewall rule and the installed copy. The token and certificate stay unless
-// purge is set, so reinstalling keeps the phone paired.
+// uninstall removes the service, the firewall rule and the installed copy. The token and certificate stay unless purge
+// is set, so reinstalling keeps the phone paired.
 func uninstall(purge bool) error {
-	if !isAdmin() {
-		if hasConsole {
-			return errors.New("run this in a terminal opened with \"Run as administrator\"")
-		}
-		args := []string{"uninstall"}
-		if purge {
-			args = append(args, "-purge")
-		}
-		return relaunchElevated(args...)
+	args := []string{"uninstall"}
+	if purge {
+		args = append(args, "-purge")
 	}
-	output("schtasks", "/end", "/tn", taskName)
-	output("taskkill", "/f", "/fi", fmt.Sprintf("PID ne %d", os.Getpid()), "/im", exeName)
-	output("schtasks", "/delete", "/tn", taskName, "/f")
+	if ok, err := needAdmin(args...); !ok {
+		return err
+	}
+	if manager, err := mgr.Connect(); err == nil {
+		if s, err := manager.OpenService(serviceName); err == nil {
+			stopAndWait(s)
+			s.Delete()
+			s.Close()
+		}
+		manager.Disconnect()
+	}
+	killStrays()
 	output("netsh", "advfirewall", "firewall", "delete", "rule", "name="+firewallName)
 	time.Sleep(500 * time.Millisecond)
 	os.Remove(filepath.Join(installDir(), exeName)) // fails harmlessly if this is the copy that is running
 	os.Remove(installDir())
 	if purge {
-		if dir, err := configDir(""); err == nil {
-			os.RemoveAll(dir)
-		}
+		os.RemoveAll(serviceConfigDir())
 	}
 	report("FullControl agent", "Uninstalled. The agent no longer starts with Windows.", false)
 	return nil
 }
 
 func status(port int) error {
-	installed := taskExists()
-	if port == 0 {
-		port = defaultPort
-		if p, ok := portInTask(); ok {
-			port = p
-		}
-	}
-	dir, err := configDir("")
-	if err != nil {
+	if ok, err := needAdmin("status"); !ok {
 		return err
 	}
+	installed, state := serviceState()
+	text := "not installed (it does not start with Windows)"
+	if installed {
+		text = "installed, " + stateText(state) + " (starts when the PC boots)"
+		if port == 0 {
+			if manager, err := mgr.Connect(); err == nil {
+				if s, err := manager.OpenService(serviceName); err == nil {
+					if cfg, err := s.Config(); err == nil {
+						port, _ = portOf(cfg.BinaryPathName)
+					}
+					s.Close()
+				}
+				manager.Disconnect()
+			}
+		}
+	}
+	if port == 0 {
+		port = defaultPort
+	}
+	dir := serviceConfigDir()
 	token, err := loadOrCreateToken(filepath.Join(dir, "token.txt"))
 	if err != nil {
 		return err
@@ -255,10 +321,6 @@ func status(port int) error {
 	if err != nil {
 		return err
 	}
-	state := "not installed (it does not start with Windows)"
-	if installed {
-		state = "installed (starts when you sign in to Windows)"
-	}
-	report("FullControl agent", "FullControl agent "+version+": "+state+"\n\n"+pairingInfo(token, fingerprint, port), false)
+	report("FullControl agent", "FullControl agent "+version+": "+text+"\n\n"+pairingInfo(token, fingerprint, port), false)
 	return nil
 }

@@ -35,50 +35,76 @@ jobs:
       - run: go vet ./...
       - run: go test -v ./...
 
-      # The real thing: Task Scheduler, the firewall, a started process. The runner is an administrator.
-      - name: Install, check, and uninstall
+      # The real thing: the Windows service, the firewall, a started process. The runner is an administrator.
+      - name: Install as a service, use it, uninstall
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
+          $ErrorActionPreference = 'Continue'
           $exe = Join-Path $env:RUNNER_TEMP 'fc-install-test.exe'
           go build -ldflags "-H=windowsgui" -o $exe .
+          $failures = @()
+          function Fail($m) { Write-Host "FAILED: $m"; $script:failures += $m }
           function Agent($arguments) {
             $out = Join-Path $env:RUNNER_TEMP 'agent-out.txt'
             $p = Start-Process $exe -ArgumentList $arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out
             Get-Content $out | Write-Host
-            if ($p.ExitCode -ne 0) { throw "fullcontrol-agent $arguments failed with exit code $($p.ExitCode)" }
+            if ($p.ExitCode -ne 0) { Fail "fullcontrol-agent $arguments exited with $($p.ExitCode)" }
           }
-
-          Agent 'status -port 18443'
-          if (schtasks /query /tn FullControlAgent 2>$null) { throw 'task should not exist yet' }
+          function WaitForPort($port) {
+            foreach ($i in 1..40) {
+              if ((Test-NetConnection -ComputerName localhost -Port $port -WarningAction SilentlyContinue).TcpTestSucceeded) { return $true }
+              Start-Sleep -Seconds 1
+            }
+            return $false
+          }
+          $dir = "$env:ProgramData\FullControl"
 
           Agent 'install -port 18443'
-          schtasks /query /tn FullControlAgent /xml | Out-String | Write-Host
-          if (-not (Test-Path "$env:ProgramFiles\FullControl\fullcontrol-agent.exe")) { throw 'agent was not copied to Program Files' }
+          sc.exe query FullControlAgent | Out-String | Write-Host
+          if ((sc.exe query FullControlAgent | Out-String) -notmatch 'RUNNING') { Fail 'service is not running after install' }
+          if ((sc.exe qc FullControlAgent | Out-String) -notmatch 'AUTO_START') { Fail 'service does not start automatically at boot' }
+          if (-not (Test-Path "$env:ProgramFiles\FullControl\fullcontrol-agent.exe")) { Fail 'agent was not copied to Program Files' }
           netsh advfirewall firewall show rule name=FullControlAgent | Out-String | Write-Host
-          if ($LASTEXITCODE -ne 0) { throw 'firewall rule missing' }
+          if ($LASTEXITCODE -ne 0) { Fail 'firewall rule missing' }
+          icacls $dir | Out-String | Write-Host
+          if ((icacls $dir | Out-String) -match 'Users|Everyone|Authenticated') { Fail 'settings folder is readable by ordinary users' }
 
-          $up = $false
-          foreach ($i in 1..30) {
-            if ((Test-NetConnection -ComputerName localhost -Port 18443 -WarningAction SilentlyContinue).TcpTestSucceeded) { $up = $true; break }
-            Start-Sleep -Seconds 1
-          }
-          Get-Content "$env:APPDATA\FullControl\agent.log" -ErrorAction SilentlyContinue | Write-Host
-          if (-not $up) { throw 'the agent did not start after install' }
-          $token = (Get-Content "$env:APPDATA\FullControl\token.txt").Trim()
-          $reply = curl.exe -sk -H "Authorization: Bearer $token" https://localhost:18443/ping
-          Write-Host "ping reply: $reply"
-          if ($reply -notmatch 'true') { throw 'ping did not work' }
-          $denied = curl.exe -sk -o NUL -w "%{http_code}" https://localhost:18443/ping
-          if ($denied -ne '401') { throw "no token should be 401, got $denied" }
+          if (-not (WaitForPort 18443)) { Fail 'nothing is listening on the port after install' }
+          $token = (Get-Content "$dir\token.txt").Trim()
+          $auth = "Authorization: Bearer $token"
+          $ping = curl.exe -sk -H $auth https://localhost:18443/ping
+          Write-Host "ping: $ping"
+          if ($ping -notmatch 'true') { Fail 'ping did not work' }
+          if ((curl.exe -sk -o NUL -w "%{http_code}" https://localhost:18443/ping) -ne '401') { Fail 'a request without the token was not refused' }
 
-          Agent 'install -port 18443'   # installing again over a running agent must work
+          $info = curl.exe -sk -H $auth https://localhost:18443/info
+          Write-Host "info: $info"
+          foreach ($c in 'power', 'commands', 'screen') { if ($info -notmatch "`"$c`"") { Fail "capability $c missing" } }
+
+          '{"command":"whoami"}' | Set-Content -NoNewline "$env:RUNNER_TEMP\run.json"
+          $who = curl.exe -sk -X POST -H $auth -H 'Content-Type: application/json' --data-binary "@$env:RUNNER_TEMP\run.json" https://localhost:18443/run
+          Write-Host "whoami: $who"
+          if ($who -notmatch 'nt authority\\\\system') { Fail 'commands do not run as SYSTEM' }
+
+          # The desktop helper: may not be possible on a CI machine with no signed-in console session, so this one reports
+          # rather than fails, and the log below shows why.
+          Start-Sleep -Seconds 5
+          $code = curl.exe -sk -o "$env:RUNNER_TEMP\screen.jpg" -w "%{http_code}" -H $auth 'https://localhost:18443/screen?width=640'
+          Write-Host "screen via the helper: HTTP $code, $((Get-Item "$env:RUNNER_TEMP\screen.jpg").Length) bytes"
+          if ($code -ne '200') { Get-Content "$env:RUNNER_TEMP\screen.jpg" -ErrorAction SilentlyContinue | Write-Host }
+          Get-Process fullcontrol-agent | Select-Object Id, SessionId, ProcessName | Format-Table | Out-String | Write-Host
+          Get-Content "$dir\agent.log" -ErrorAction SilentlyContinue | Write-Host
+
+          Agent 'install -port 18443'   # installing again over a running service must work
+          if (-not (WaitForPort 18443)) { Fail 'nothing is listening after reinstall' }
           Agent 'uninstall'
-          if (schtasks /query /tn FullControlAgent 2>$null) { throw 'task was not removed' }
-          netsh advfirewall firewall show rule name=FullControlAgent 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) { throw 'firewall rule was not removed' }
+          sc.exe query FullControlAgent 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { Fail 'service was not removed' }
+          netsh advfirewall firewall show rule name=FullControlAgent 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { Fail 'firewall rule was not removed' }
           Start-Sleep -Seconds 2
-          if (Get-Process fullcontrol-agent -ErrorAction SilentlyContinue) { throw 'agent still running after uninstall' }
+          if (Get-Process fullcontrol-agent -ErrorAction SilentlyContinue) { Fail 'agent still running after uninstall' }
+          if ($failures.Count -gt 0) { Write-Host "`n$($failures.Count) problem(s):"; $failures | ForEach-Object { Write-Host " - $_" }; exit 1 }
 
   # The phone app's networking code against the real Windows agent (dry-run mode, so nothing is actually shut down).
   app-agent-e2e:

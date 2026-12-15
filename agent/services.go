@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"net/http"
 	"time"
 )
 
@@ -50,6 +51,10 @@ type services struct {
 	sh  shell
 	scr screenSource
 	in  inputSink
+
+	// In service mode, screen and input are answered by the desktop helper, so these routes replace the built-in
+	// handlers (nil means use the built-in ones).
+	screenRoute, inputRoute http.Handler
 }
 
 // capabilities is what /info tells the phone this agent can do. "screen" covers seeing the screen and driving it.

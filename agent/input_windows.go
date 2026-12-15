@@ -140,6 +140,14 @@ func tap(vk uint16) error {
 }
 
 func (osInput) Do(e inputEvent) error {
+	var result error
+	if err := withInputDesktop(func() { result = doInput(e) }); err != nil {
+		return err
+	}
+	return result
+}
+
+func doInput(e inputEvent) error {
 	switch e.Type {
 	case "move":
 		return mouse(mouseMove|mouseAbsolute, e.X, e.Y, 0)

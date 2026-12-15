@@ -57,6 +57,15 @@ type osScreen struct{}
 func (osScreen) Supported() bool { return true }
 
 func (osScreen) Capture() (*image.RGBA, error) {
+	var img *image.RGBA
+	var capErr error
+	if err := withInputDesktop(func() { img, capErr = capture() }); err != nil {
+		return nil, err
+	}
+	return img, capErr
+}
+
+func capture() (*image.RGBA, error) {
 	w, _, _ := procGetSystemMetrics.Call(smCxScreen)
 	h, _, _ := procGetSystemMetrics.Call(smCyScreen)
 	if w == 0 || h == 0 {

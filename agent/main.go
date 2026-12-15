@@ -8,8 +8,10 @@
 //
 // and shows the token and fingerprint so they can be entered in the app (QR pairing comes later).
 //
-// Commands: install (start with Windows, needs administrator), uninstall, status. Built as a Windows GUI program so
-// that starting it at sign-in doesn't flash a console window; see cli_windows.go for how it still prints in a terminal.
+// Modes: no arguments = run in the foreground as the current user; install / uninstall / status = manage the Windows
+// service (administrator); service = what the service manager runs (SYSTEM, from boot); helper = what the service starts
+// inside the desktop session for screen, input and locking. Built as a Windows GUI program so nothing flashes a console
+// window; see cli_windows.go for how it still prints in a terminal.
 package main
 
 import (
@@ -36,14 +38,25 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/windows/svc"
 )
 
 // version is set at build time (-ldflags "-X main.version=0.5"); "dev" for local builds.
 var version = "dev"
 
 func main() {
+	// Started by the Windows service manager: run as the service.
+	if isService, _ := svc.IsWindowsService(); isService {
+		runServiceMode(os.Args[1:])
+		return
+	}
 	attachConsole()
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "helper" { // the service starts this inside the desktop session
+		runHelper(args[1:])
+		return
+	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		os.Exit(runCommand(args[0], args[1:]))
 	}
@@ -76,9 +89,17 @@ func runAgent(args []string) {
 	}
 	setupLogging(dir)
 
-	// Started by double-clicking, and not yet set up to start with Windows: offer to do that.
-	if !hasConsole && len(args) == 0 && !taskExists() {
-		if askYesNo("FullControl agent", "Start the FullControl agent automatically every time you sign in to Windows?\n\nWindows will ask for your permission (administrator) to set this up.") {
+	// Started by double-clicking: offer the proper setup instead of a program that stops when the window closes.
+	if !hasConsole && len(args) == 0 {
+		if installed, _ := serviceState(); installed {
+			if askYesNo("FullControl agent", "The FullControl agent is already installed and starts with Windows.\n\nShow the details for pairing a phone? (Windows will ask for administrator permission.)") {
+				if err := relaunchElevated("status"); err != nil {
+					fatal(err)
+				}
+			}
+			return
+		}
+		if askYesNo("FullControl agent", "Install the FullControl agent so it starts with Windows, even before anyone signs in?\n\nWindows will ask for your permission (administrator) to set this up.\n\nChoose No to just run it once without installing.") {
 			if err := relaunchElevated("install"); err != nil {
 				fatal(err)
 			}
@@ -171,8 +192,15 @@ func newHandler(token string, svc services, delay time.Duration) http.Handler {
 	})
 	mux.Handle("/power/", powerHandler(svc.pw, delay))
 	mux.Handle("/run", runHandler(svc.sh))
-	mux.Handle("/screen", screenHandler(svc.scr))
-	mux.Handle("/input", inputHandler(svc.in))
+	screen, input := svc.screenRoute, svc.inputRoute
+	if screen == nil {
+		screen = screenHandler(svc.scr)
+	}
+	if input == nil {
+		input = inputHandler(svc.in)
+	}
+	mux.Handle("/screen", screen)
+	mux.Handle("/input", input)
 	return requireToken(token, mux)
 }
 
