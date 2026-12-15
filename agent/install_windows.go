@@ -136,9 +136,10 @@ func killStrays() {
 	output("taskkill", "/f", "/fi", fmt.Sprintf("PID ne %d", os.Getpid()), "/im", exeName)
 }
 
-// lockDown limits a folder to SYSTEM and administrators (by their well-known IDs, so it works in any language).
+// lockDown limits a folder to SYSTEM and administrators (by their well-known IDs, so it works in any language). Files
+// inside inherit this by themselves; touching them one by one (icacls /T) broke access to existing ones.
 func lockDown(dir string) error {
-	out, err := output("icacls", dir, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/T")
+	out, err := output("icacls", dir, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F")
 	if err != nil {
 		return fmt.Errorf("could not restrict %s: %s", dir, out)
 	}
