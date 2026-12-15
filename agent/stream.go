@@ -55,7 +55,7 @@ func streamHandler(src screenSource) http.Handler {
 		var flow *streamFlow
 		if r.URL.Query().Get("ack") == "1" {
 			flow = newStreamFlow(int64(intParam(r, "window", 2, 1, 30)))
-			flow.fixed = r.URL.Query().Get("adapt") == "0"
+			flow.fixed = r.URL.Query().Get("adapt") != "1" // shrinking pictures is opt-in: quality stays as asked for
 			defer flow.close()
 			w.Header().Set("X-Stream-Id", flow.id)
 		}

@@ -153,7 +153,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
      * there is no round trip per picture. Throws [AgentError.StreamUnsupported] if the agent is too old to have it.
      * Close the returned stream to hang up (it can be closed from any thread, which also wakes a read that is waiting).
      */
-    fun openScreenStream(pc: Pc, width: Int, quality: Int = 60): ScreenStream {
+    fun openScreenStream(pc: Pc, width: Int, quality: Int = 92): ScreenStream {
         // An unchanged screen is sent again only every 2 seconds, so a quiet 8 seconds means the connection is dead.
         val connection = open(pc, "GET", "/screen/stream?width=$width&quality=$quality&fps=30&ack=1&tiles=1", readTimeoutMs = 8_000)
         try {

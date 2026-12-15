@@ -378,7 +378,7 @@ func TestOnASlowLinkPicturesAreShrunkSoTheyStayFresh(t *testing.T) {
 	adaptive := &seqScreen{}
 	srvAdaptive := newStreamServer(adaptive, link)
 	defer srvAdaptive.Close()
-	after := readFor(t, srvAdaptive.URL, adaptive, "ack=1", 4*time.Second, 11*time.Second, 0)
+	after := readFor(t, srvAdaptive.URL, adaptive, "ack=1&adapt=1", 4*time.Second, 11*time.Second, 0)
 
 	t.Logf("slow link, full-size pictures: %d pictures, %d KB each, average age %v, oldest %v", before.received, before.kilobytes, before.meanAge, before.worstAge)
 	t.Logf("slow link, adapting:           %d pictures, %d KB each, average age %v, oldest %v", after.received, after.kilobytes, after.meanAge, after.worstAge)

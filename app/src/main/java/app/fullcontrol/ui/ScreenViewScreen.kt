@@ -139,7 +139,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Ask for about as many pixels as the phone's screen is wide: more would only cost time.
-    val width = (LocalConfiguration.current.screenWidthDp * LocalDensity.current.density).toInt().coerceIn(640, 1280)
+    val width = (LocalConfiguration.current.screenWidthDp * LocalDensity.current.density).toInt().coerceIn(640, 1920)
 
     LaunchedEffect(pc.id, width) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
