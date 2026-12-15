@@ -81,7 +81,7 @@ fun DetailScreen(vm: MainViewModel, pcId: String) {
                     }
                 })
                 Hairline(16.dp)
-                InfoRow("Address", if (pc.demo) "Demo PC" else "${pc.host}:${pc.port}")
+                InfoRow("Address", "${pc.host}:${pc.port}")
                 if (status is PcStatus.Online) {
                     val info = status.info
                     Hairline(16.dp)

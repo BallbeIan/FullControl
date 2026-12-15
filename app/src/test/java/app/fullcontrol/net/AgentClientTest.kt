@@ -22,6 +22,7 @@ class AgentClientTest {
     private lateinit var token: String
     private lateinit var fingerprint: String
     private val client = AgentClient(timeoutMs = 3000)
+    private lateinit var qrPng: File
     private val agentLog = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     @Before
@@ -32,7 +33,8 @@ class AgentClientTest {
         assumeNotNull(bin)
         port = ServerSocket(0).use { it.localPort }
         val config = Files.createTempDirectory("fc-agent").toFile()
-        val p = ProcessBuilder(bin, "-port", port.toString(), "-config", config.path, "-dry-run").redirectErrorStream(true).start()
+        qrPng = File(config, "pairing.png")
+        val p = ProcessBuilder(bin, "-port", port.toString(), "-config", config.path, "-dry-run", "-pairing-png", qrPng.path).redirectErrorStream(true).start()
         process = p
         val reader = p.inputStream.bufferedReader()
         while (true) {
@@ -57,6 +59,36 @@ class AgentClientTest {
 
     private fun pc(token: String = this.token, fingerprint: String = this.fingerprint, port: Int = this.port) =
         Pc("id", "test", "localhost", port, token, fingerprint)
+
+    /** Reads a QR code from a PNG, the way the phone's scanner would from the camera. */
+    private fun decodeQr(file: File): String {
+        // javax.imageio is in the JDK running the tests but not in the Android API the code compiles against: use reflection.
+        val image = Class.forName("javax.imageio.ImageIO").getMethod("read", File::class.java).invoke(null, file)!!
+        val cls = image.javaClass
+        val width = cls.getMethod("getWidth").invoke(image) as Int
+        val height = cls.getMethod("getHeight").invoke(image) as Int
+        val pixels = IntArray(width * height)
+        cls.getMethod("getRGB", Int::class.java, Int::class.java, Int::class.java, Int::class.java, IntArray::class.java, Int::class.java, Int::class.java)
+            .invoke(image, 0, 0, width, height, pixels, 0, width)
+        val bitmap = com.google.zxing.BinaryBitmap(
+            com.google.zxing.common.HybridBinarizer(com.google.zxing.RGBLuminanceSource(width, height, pixels)),
+        )
+        return com.google.zxing.qrcode.QRCodeReader().decode(bitmap).text
+    }
+
+    @Test
+    fun theQrCodeTheAgentMakesPairsThePhone() {
+        val link = app.fullcontrol.data.PairingLink.parse(decodeQr(qrPng))
+        org.junit.Assert.assertNotNull("QR code did not decode into a pairing link", link)
+        link!!
+        assertEquals(token, link.token)
+        assertEquals(fingerprint, link.fingerprint)
+        assertEquals(port, link.port)
+        assertTrue("the QR code lists no addresses", link.hosts.isNotEmpty())
+        // What the phone does next, over loopback (the listed LAN addresses may be firewalled on a CI machine).
+        val info = client.info(Pc("id", link.name, "localhost", link.port, link.token, link.fingerprint))
+        assertEquals(link.name, info.name)
+    }
 
     @Test
     fun fingerprintMatchesWhatTheAgentPrinted() {

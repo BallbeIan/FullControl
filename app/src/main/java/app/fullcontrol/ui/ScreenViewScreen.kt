@@ -75,7 +75,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 /**
- * The PC's screen, with touch control. Real PCs send a stream of JPEG pictures; demo PCs show a drawn desktop.
+ * The PC's screen, with touch control. The PC sends a stream of JPEG pictures.
  * Tap = click, double tap = double click, long press = right click, drag up or down = scroll.
  */
 @Composable
@@ -92,22 +92,10 @@ fun ScreenViewScreen(vm: MainViewModel, pcId: String) {
             "Screen of ${pc.name}", Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             style = androidx.compose.material3.MaterialTheme.typography.titleLarge, color = Color.White,
         )
-        if (pc.demo) {
-            Box(Modifier.fillMaxWidth().padding(12.dp).aspectRatio(16f / 9f)) {
-                DemoDesktop { x, y -> vm.say("Clicked at ${(x * 100).toInt()}%, ${(y * 100).toInt()}%") }
-            }
-            Hint("Tap the screen to click. This is a demo picture, not a live view.")
-        } else {
-            LiveScreen(vm, pc)
-        }
+        LiveScreen(vm, pc)
         KeyBar(
-            onKey = { key, modifiers ->
-                if (pc.demo) vm.say("Pressed ${(modifiers + key).joinToString("+")}")
-                else vm.sendInput(pc, InputEvent.Key(key, modifiers))
-            },
-            onText = { text ->
-                if (pc.demo) vm.say("Typed “$text”") else vm.sendInput(pc, InputEvent.Text(text))
-            },
+            onKey = { key, modifiers -> vm.sendInput(pc, InputEvent.Key(key, modifiers)) },
+            onText = { text -> vm.sendInput(pc, InputEvent.Text(text)) },
         )
     }
 }
@@ -221,68 +209,6 @@ private fun KeyBar(onKey: (String, List<String>) -> Unit, onText: (String) -> Un
                 }),
             )
         }
-    }
-}
-
-@Composable
-private fun DemoDesktop(onTap: (Float, Float) -> Unit) {
-    val ripple = remember { Animatable(1f) }
-    var at by remember { mutableStateOf(Offset.Zero) }
-    val scope = rememberCoroutineScope()
-    val clock = remember { LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) }
-
-    Box(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).pointerInput(Unit) {
-            detectTapGestures { o ->
-                at = o
-                onTap(o.x / size.width, o.y / size.height)
-                scope.launch {
-                    ripple.snapTo(0f)
-                    ripple.animateTo(1f, tween(500))
-                }
-            }
-        },
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            drawRect(Brush.linearGradient(listOf(Color(0xFF0B1F5C), Color(0xFF2F6FE4), Color(0xFF8FC1FF)), Offset.Zero, Offset(w, h)))
-            // a light window with a title bar and some text lines
-            val radius = CornerRadius(6.dp.toPx())
-            drawRoundRect(Color(0xFFF2F2F7), Offset(w * 0.10f, h * 0.10f), Size(w * 0.56f, h * 0.64f), radius)
-            drawRoundRect(Color(0xFFD1D1D6), Offset(w * 0.10f, h * 0.10f), Size(w * 0.56f, h * 0.09f), radius)
-            repeat(6) { i ->
-                drawRoundRect(
-                    Color(0xFFC7C7CC), Offset(w * 0.13f, h * (0.24f + i * 0.08f)),
-                    Size(w * (if (i % 3 == 2) 0.30f else 0.46f), h * 0.03f), CornerRadius(3.dp.toPx()),
-                )
-            }
-            // a dark terminal window on top
-            drawRoundRect(Color(0xFF1C1C1E), Offset(w * 0.44f, h * 0.34f), Size(w * 0.46f, h * 0.48f), radius)
-            repeat(4) { i ->
-                drawRoundRect(
-                    Color(0xFF4ADE80), Offset(w * 0.47f, h * (0.40f + i * 0.08f)),
-                    Size(w * (0.12f + 0.07f * ((i * 5) % 4)), h * 0.025f), CornerRadius(3.dp.toPx()),
-                )
-            }
-            // taskbar
-            val barTop = h * 0.91f
-            drawRect(Color(0xE61C1C1E), Offset(0f, barTop), Size(w, h - barTop))
-            val sq = (h - barTop) * 0.28f
-            val x0 = w / 2 - sq - 1.dp.toPx()
-            val y0 = barTop + (h - barTop) / 2 - sq - 1.dp.toPx()
-            for (i in 0..1) for (j in 0..1) drawRect(Color(0xFF4DA3FF), Offset(x0 + i * (sq + 2.dp.toPx()), y0 + j * (sq + 2.dp.toPx())), Size(sq, sq))
-            if (ripple.value < 1f) {
-                drawCircle(
-                    Color.White.copy(alpha = 0.7f * (1f - ripple.value)),
-                    radius = 10.dp.toPx() + 34.dp.toPx() * ripple.value, center = at, style = Stroke(3.dp.toPx()),
-                )
-            }
-        }
-        Text(
-            clock, Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 3.dp),
-            color = Color.White, fontSize = 10.sp,
-        )
     }
 }
 

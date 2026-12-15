@@ -80,6 +80,7 @@ func runAgent(args []string) {
 	flags := flag.NewFlagSet("fullcontrol-agent", flag.ExitOnError)
 	port := flags.Int("port", defaultPort, "port to listen on")
 	override := flags.String("config", "", "config folder (default: user config dir/FullControl)")
+	pairingPNG := flags.String("pairing-png", "", "also write the pairing QR code to this PNG file (used by tests)")
 	dryRun := flags.Bool("dry-run", false, "pretend: log power actions, commands and input instead of doing them, and serve a test-pattern screen")
 	flags.Parse(args)
 
@@ -92,7 +93,7 @@ func runAgent(args []string) {
 	// Started by double-clicking: offer the proper setup instead of a program that stops when the window closes.
 	if !hasConsole && len(args) == 0 {
 		if installed, _ := serviceState(); installed {
-			if askYesNo("FullControl agent", "The FullControl agent is already installed and starts with Windows.\n\nShow the details for pairing a phone? (Windows will ask for administrator permission.)") {
+			if askYesNo("FullControl agent", "The FullControl agent is already installed and starts with Windows.\n\nShow the QR code for pairing a phone? (Windows will ask for administrator permission.)") {
 				if err := relaunchElevated("status"); err != nil {
 					fatal(err)
 				}
@@ -131,11 +132,19 @@ func runAgent(args []string) {
 	if err != nil {
 		fatal(fmt.Errorf("cannot listen on port %d (is the agent already running?): %w", *port, err))
 	}
+	if *pairingPNG != "" {
+		name, _ := os.Hostname()
+		if m, err := qrMatrix(pairingLink(name, localAddresses(), *port, token, fingerprint)); err == nil {
+			if data, err := qrPNG(m, 6); err == nil {
+				os.WriteFile(*pairingPNG, data, 0o600)
+			}
+		}
+	}
 	fmt.Fprintf(consoleOut, "FullControl agent %s\nListening on port %d\nToken: %s\nCertificate SHA-256: %s\n", version, *port, token, fingerprint)
 	log.Printf("FullControl agent %s listening on port %d", version, *port)
 	if !hasConsole && len(args) == 0 {
 		// Started by hand with no terminal: show how to pair, since there is nowhere to print it.
-		go report("FullControl agent", pairingInfo(token, fingerprint, *port), false)
+		go showPairing("FullControl agent "+version+" is running (until you close it or sign out; it was not installed).", token, fingerprint, *port)
 	}
 	fatal(srv.ServeTLS(ln, "", ""))
 }

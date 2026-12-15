@@ -18,6 +18,7 @@ var (
 	procAttachConsole = kernel32.NewProc("AttachConsole")
 	procMessageBox    = user32.NewProc("MessageBoxW")
 	procShellExecute  = shell32.NewProc("ShellExecuteW")
+	procSetConsoleCP  = kernel32.NewProc("SetConsoleOutputCP")
 	procIsUserAdmin   = shell32.NewProc("IsUserAnAdmin")
 )
 
@@ -34,6 +35,7 @@ func attachConsole() {
 	if h, err := syscall.GetStdHandle(syscall.STD_OUTPUT_HANDLE); err == nil && h != 0 && h != syscall.InvalidHandle {
 		if t, _ := syscall.GetFileType(h); t != 0 {
 			consoleOut, hasConsole = os.Stdout, true
+			procSetConsoleCP.Call(65001) // so the QR code's block characters display
 			return
 		}
 	}
@@ -42,6 +44,7 @@ func attachConsole() {
 		if f, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0); err == nil {
 			os.Stdout, os.Stderr = f, f
 			consoleOut, hasConsole = f, true
+			procSetConsoleCP.Call(65001)
 		}
 	}
 }
@@ -107,11 +110,24 @@ func localAddresses() []string {
 	return out
 }
 
-// pairingInfo is what to enter in the phone app to add this PC.
-func pairingInfo(token, fingerprint string, port int) string {
-	host, _ := os.Hostname()
-	return fmt.Sprintf("Add this PC in the FullControl app:\n\nName: %s\nAddress: %s\nPort: %d\nToken: %s\nCertificate SHA-256: %s",
-		host, strings.Join(localAddresses(), " or "), port, token, fingerprint)
+// showPairing presents how to add this PC to the phone: in a terminal it prints the details and a QR code made of
+// block characters; otherwise (double-clicked) it opens a window with the QR code. The window deliberately doesn't show
+// the token as text: it is scanned, not typed.
+func showPairing(headline, token, fingerprint string, port int) error {
+	name, _ := os.Hostname()
+	hosts := localAddresses()
+	link := pairingLink(name, hosts, port, token, fingerprint)
+	matrix, err := qrMatrix(link)
+	if err != nil {
+		return err
+	}
+	if hasConsole {
+		fmt.Fprintf(consoleOut, "%s\n\nIn the FullControl app choose Add a PC, then Scan QR code:\n\n%s\n", headline, qrText(matrix))
+		fmt.Fprintf(consoleOut, "Or enter it by hand:\n%s\n\nOr open this link on the phone:\n%s\n", pairingText(name, hosts, port, token, fingerprint), link)
+		return nil
+	}
+	caption := headline + "\n\nOn the phone: FullControl > Add a PC > Scan QR code.\nAnyone who scans this can control this PC, so close it when done."
+	return showQRWindow("FullControl: add this PC", caption, matrix)
 }
 
 // runCommand handles `install`, `uninstall` and `status`. It returns the process exit code.
@@ -129,10 +145,10 @@ func runCommand(name string, args []string) int {
 		err = install(*port)
 	case "uninstall":
 		err = uninstall(*purge)
-	case "status":
+	case "status", "pair":
 		err = status(*port)
 	default:
-		report("FullControl agent", "Usage: fullcontrol-agent [-port N] [-dry-run]\n       fullcontrol-agent install | uninstall [-purge] | status", true)
+		report("FullControl agent", "Usage: fullcontrol-agent [-port N] [-dry-run]\n       fullcontrol-agent install | uninstall [-purge] | status | pair", true)
 		return 2
 	}
 	if err != nil {

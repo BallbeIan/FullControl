@@ -10,9 +10,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.mutableStateListOf
 import app.fullcontrol.control.CommandResult
 import app.fullcontrol.control.AgentPcApi
-import app.fullcontrol.control.DemoPcApi
 import app.fullcontrol.control.Feature
-import app.fullcontrol.control.DemoWorld
 import app.fullcontrol.control.InputEvent
 import app.fullcontrol.control.MediaKey
 import app.fullcontrol.control.MediaState
@@ -20,6 +18,7 @@ import app.fullcontrol.control.PcApi
 import app.fullcontrol.control.PowerAction
 import app.fullcontrol.control.UnsupportedApi
 import app.fullcontrol.data.Pc
+import app.fullcontrol.data.PairingLink
 import app.fullcontrol.data.PcStore
 import app.fullcontrol.data.Shortcut
 import app.fullcontrol.data.ShortcutStore
@@ -124,11 +123,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Controlling a PC ----
 
-    private val apis = mutableMapOf<String, PcApi>()
-
-    /** Demo PCs keep their own state; a real PC is rebuilt each time from what its agent last said it can do. */
+    /** Rebuilt each time from what the PC's agent last said it can do. */
     private fun api(pc: Pc): PcApi {
-        if (pc.demo) return apis.getOrPut(pc.id) { DemoPcApi(pc.id, pc.name) }
         val info = (status[pc.id] as? PcStatus.Online)?.info ?: return UnsupportedApi
         return AgentPcApi(client, pc, info.capabilities)
     }
@@ -156,18 +152,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 say("${action.doing} ${pc.name}…")
                 status[pc.id] = PcStatus.Offline
                 if (action == PowerAction.Restart) {
-                    if (pc.demo) {
-                        delay(4000)
-                        DemoWorld.off -= pc.id
-                        refresh(pc)
-                    } else {
-                        // Keep checking (every 10 s, for up to 3 minutes) so the PC turns green when it is back.
-                        for (attempt in 1..18) {
-                            delay(10_000)
-                            val now = withContext(Dispatchers.IO) { check(pc) }
-                            if (pcs.any { it.id == pc.id }) status[pc.id] = now
-                            if (now is PcStatus.Online) break
-                        }
+                    // Keep checking (every 10 s, for up to 3 minutes) so the PC turns green when it is back.
+                    for (attempt in 1..18) {
+                        delay(10_000)
+                        val now = withContext(Dispatchers.IO) { check(pc) }
+                        if (pcs.any { it.id == pc.id }) status[pc.id] = now
+                        if (now is PcStatus.Online) break
                     }
                 }
             }
@@ -254,15 +244,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         status.remove(pc.id)
         media.remove(pc.id)
         history.remove(pc.id)
-        apis.remove(pc.id)
         store.save(pcs)
     }
 
     private suspend fun check(pc: Pc): PcStatus {
-        if (pc.demo) {
-            delay(600) // long enough to see the "Checking" state
-            return demoStatus(pc)
-        }
         return try {
             PcStatus.Online(client.info(pc))
         } catch (e: AgentError) {
@@ -272,15 +257,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 else -> PcStatus.Offline
             }
         }
-    }
-
-    /** Adds the made-up PCs (once) so the app can be explored without a real agent. */
-    fun addDemoPcs() {
-        val fresh = demoPcs().filter { demo -> pcs.none { it.id == demo.id } }
-        if (fresh.isEmpty()) return
-        pcs = pcs + fresh
-        store.save(pcs)
-        fresh.forEach(::refresh)
     }
 
     // ---- Adding a PC: address, then confirm the certificate fingerprint, then the token ----
@@ -352,6 +328,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     },
                 )
             }
+        }
+    }
+
+    /**
+     * Adds a PC from a scanned QR code. The code carries the certificate fingerprint, so there is nothing to compare by
+     * eye: it tries each address in the code (local and Tailscale) until one answers with that exact certificate.
+     */
+    fun pairFromScan(text: String, onSaved: () -> Unit) {
+        val link = PairingLink.parse(text) ?: return fail("That is not a FullControl pairing code. Use the one the agent shows.")
+        add = add.copy(busy = true, error = null)
+        viewModelScope.launch {
+            var failure: Throwable? = null
+            for (host in link.hosts) {
+                val candidate = Pc(UUID.randomUUID().toString(), link.name.ifBlank { host }, host, link.port, link.token, link.fingerprint)
+                val result = withContext(Dispatchers.IO) { runCatching { client.info(candidate) } }
+                val info = result.getOrNull()
+                if (info == null) {
+                    // A bad token is the same on every address, so stop; anything else, try the next address.
+                    failure = result.exceptionOrNull()
+                    if (failure is AgentError.Unauthorized) break
+                    continue
+                }
+                // Scanning the same PC again replaces its entry (new token, or a different address) instead of duplicating it.
+                val pc = candidate.copy(name = info.name.ifBlank { candidate.name })
+                pcs = pcs.filterNot { it.fingerprint == pc.fingerprint } + pc
+                store.save(pcs)
+                status[pc.id] = PcStatus.Online(info)
+                add = AddState()
+                say("Added ${pc.name}")
+                onSaved()
+                return@launch
+            }
+            add = add.copy(
+                busy = false,
+                error = when (failure) {
+                    is AgentError.Unauthorized -> "The PC did not accept the code. Was the agent reinstalled? Show a new code on the PC."
+                    else -> "Could not reach the PC at ${link.hosts.joinToString(" or ")}. Is this phone on the same network, or on Tailscale?"
+                },
+            )
         }
     }
 

@@ -56,8 +56,6 @@ fun HomeScreen(vm: MainViewModel) {
                     }
                     Hairline(startIndent = 0.dp)
                     TextButton({ vm.open(Route.Add) }, Modifier.padding(horizontal = 8.dp)) { Text("Add a PC") }
-                    Hairline(startIndent = 0.dp)
-                    TextButton(vm::addDemoPcs, Modifier.padding(horizontal = 8.dp)) { Text("Look around with demo PCs") }
                 }
             }
         } else {
@@ -80,7 +78,7 @@ private fun PcRow(pc: Pc, status: PcStatus, onClick: () -> Unit) {
     val look = statusLook(status)
     ListRow(
         title = pc.name,
-        subtitle = if (pc.demo) "Demo PC" else "${pc.host}:${pc.port}",
+        subtitle = "${pc.host}:${pc.port}",
         onClick = onClick,
         leading = { Squircle(Icons.Rounded.Computer, Hue.accent) },
         trailing = {

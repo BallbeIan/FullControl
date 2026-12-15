@@ -12,8 +12,9 @@ class PcStore(context: Context) {
         val raw = prefs.getString(KEY, null) ?: return emptyList()
         return runCatching {
             val array = JSONArray(raw)
-            List(array.length()) { i ->
-                val o = array.getJSONObject(i)
+            (0 until array.length()).map { array.getJSONObject(it) }
+                .filterNot { it.optBoolean("demo", false) } // demo PCs from older versions are dropped
+                .map { o ->
                 Pc(
                     id = o.getString("id"),
                     name = o.getString("name"),
@@ -21,7 +22,6 @@ class PcStore(context: Context) {
                     port = o.getInt("port"),
                     token = o.getString("token"),
                     fingerprint = o.getString("fingerprint"),
-                    demo = o.optBoolean("demo", false),
                 )
             }
         }.getOrDefault(emptyList())
@@ -33,7 +33,7 @@ class PcStore(context: Context) {
             array.put(
                 JSONObject()
                     .put("id", it.id).put("name", it.name).put("host", it.host)
-                    .put("port", it.port).put("token", it.token).put("fingerprint", it.fingerprint).put("demo", it.demo),
+                    .put("port", it.port).put("token", it.token).put("fingerprint", it.fingerprint),
             )
         }
         prefs.edit().putString(KEY, array.toString()).apply()

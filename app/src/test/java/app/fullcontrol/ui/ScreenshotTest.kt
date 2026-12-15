@@ -54,12 +54,6 @@ class ScreenshotTest {
     fun homeEmptyLight() { show(vm(), false); shot("home-empty-light") }
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
-    fun homeDemoLight() { val v = vm(); v.addDemoPcs(); show(v, false); shot("home-demo-light") }
-
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
-    fun homeDemoDark() { val v = vm(); v.addDemoPcs(); show(v, true); shot("home-demo-dark") }
-
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
     fun addStages() {
         val v = vm(); v.open(Route.Add); show(v, false); shot("add-1-address")
         v.editAdd { it.copy(stage = AddStage.ConfirmCertificate, fingerprint = "44df7cdf01819fe514893c8d1dce117e94e7a6c1d11220b15697c31156da9484") }
@@ -67,22 +61,4 @@ class ScreenshotTest {
         v.editAdd { it.copy(stage = AddStage.Token) }
         shot("add-3-token")
     }
-
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h1700dp-xxhdpi")
-    fun detailOnlineLight() { val v = vm(); v.addDemoPcs(); v.open(Route.Detail("demo-1")); show(v, false); shot("detail-online-light") }
-
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h1700dp-xxhdpi")
-    fun detailOnlineDark() { val v = vm(); v.addDemoPcs(); v.open(Route.Detail("demo-1")); show(v, true); shot("detail-online-dark") }
-
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h1700dp-xxhdpi")
-    fun detailOffline() { val v = vm(); v.addDemoPcs(); v.open(Route.Detail("demo-3")); show(v, false); shot("detail-offline") }
-
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
-    fun commands() {
-        val v = vm(); v.addDemoPcs(); v.open(Route.Detail("demo-1")); v.open(Route.Commands("demo-1", "ipconfig")); show(v, false)
-        shot("commands")
-    }
-
-    @Test @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
-    fun screenView() { val v = vm(); v.addDemoPcs(); v.open(Route.Screen("demo-1")); show(v, true); shot("screen-view") }
 }

@@ -11,7 +11,7 @@ requests carrying a secret the service generates at start and keeps in a folder 
 
 ```
 cd agent
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=0.7" -o dist/fullcontrol-agent.exe .
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=0.8" -o dist/fullcontrol-agent.exe .
 ```
 
 ## Install as a service
@@ -22,7 +22,10 @@ Double-click the .exe and choose Yes, or from an administrator terminal:
   certificate in `C:\ProgramData\FullControl` (SYSTEM and administrators only), adds a firewall rule that allows only the
   local subnet and Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), registers the `FullControlAgent` service (automatic
   start, restarts itself after a crash) and starts it. Running it again updates in place and keeps the pairing.
-- `fullcontrol-agent.exe status` shows whether it is running and the pairing details.
+- `fullcontrol-agent.exe status` (or `pair`) shows whether it is running and the pairing QR code. Double-clicked it opens a
+  window with the QR code; in a terminal it draws the code with block characters and also prints the details to type by hand
+  and a `fullcontrol://pair?...` link. The code holds the addresses (local and Tailscale), port, token and certificate
+  fingerprint; because the phone reads the fingerprint straight off the PC's screen it needs no manual comparison.
 - `fullcontrol-agent.exe uninstall [-purge]` removes the service, firewall rule and program (`-purge` also deletes the
   token and certificate).
 
@@ -31,7 +34,7 @@ the helper. Not yet tried: the lock/sign-in screen, fast user switching, and mul
 
 ## Run in the foreground
 
-`fullcontrol-agent.exe [-port 8443] [-config <folder>] [-dry-run]`
+`fullcontrol-agent.exe [-port 8443] [-config <folder>] [-dry-run] [-pairing-png <file>]`
 
 `-dry-run` pretends: power actions, commands and mouse/keyboard input are only logged, and the screen is a moving test
 pattern. The phone app can be tried without anything actually happening.

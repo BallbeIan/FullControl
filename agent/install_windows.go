@@ -246,10 +246,7 @@ func install(port int) error {
 	}
 	output("schtasks", "/delete", "/tn", "FullControlAgent", "/f") // from an early test version that used a sign-in task
 
-	report("FullControl agent",
-		"Installed. The agent is a Windows service: it starts when the PC boots, even before anyone signs in, and is running now.\n\n"+
-			pairingInfo(token, fingerprint, port), false)
-	return nil
+	return showPairing("Installed. The agent is a Windows service: it starts when the PC boots, even before anyone signs in, and is running now.", token, fingerprint, port)
 }
 
 func installArgs(port int) []string {
@@ -322,6 +319,5 @@ func status(port int) error {
 	if err != nil {
 		return err
 	}
-	report("FullControl agent", "FullControl agent "+version+": "+text+"\n\n"+pairingInfo(token, fingerprint, port), false)
-	return nil
+	return showPairing("FullControl agent "+version+": "+text+".", token, fingerprint, port)
 }

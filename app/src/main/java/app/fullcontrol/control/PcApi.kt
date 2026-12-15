@@ -41,8 +41,8 @@ sealed interface InputEvent {
 enum class Feature(val id: String) { Power("power"), Media("media"), Commands("commands"), Screen("screen") }
 
 /**
- * Everything the app can ask a PC to do. [DemoPcApi] answers for demo PCs; real PCs will get an implementation that
- * talks to the agent once the agent supports these actions (until then [UnsupportedApi]).
+ * Everything the app can ask a PC to do. [AgentPcApi] talks to the PC's agent for what it reports it can do;
+ * [UnsupportedApi] is the fallback while the PC is offline.
  */
 interface PcApi {
     /** False for the features this PC's agent can't do (yet); the screens then switch those controls off. */

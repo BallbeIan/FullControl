@@ -33,7 +33,19 @@ jobs:
           go-version-file: agent/go.mod
           cache: false
       - run: go vet ./...
-      - run: go test -v ./...
+      - name: go test
+        shell: pwsh
+        run: |
+          $env:FC_QR_SHOT = Join-Path $env:RUNNER_TEMP 'qr-window.jpg'
+          go test -v ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item $env:FC_QR_SHOT "$env:GITHUB_WORKSPACE\qr-window.jpg" -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qr-window
+          path: qr-window.jpg
+          if-no-files-found: ignore
+          retention-days: 1
 
       # The real thing: the Windows service, the firewall, a started process. The runner is an administrator.
       - name: Install as a service, use it, uninstall
