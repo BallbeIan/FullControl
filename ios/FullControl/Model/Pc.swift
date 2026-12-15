@@ -39,7 +39,7 @@ final class PcStore {
     func load() -> [Pc] {
         guard let data = defaults.data(forKey: key), let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return [] }
         return stored.compactMap { s in
-            guard let token = readToken(s.id) else { return nil }
+            guard let token = token(s.id) else { return nil }
             return Pc(id: s.id, name: s.name, host: s.host, port: s.port, token: token, fingerprint: s.fingerprint)
         }
     }
@@ -67,18 +67,30 @@ final class PcStore {
         return String(data: data, encoding: .utf8)
     }
 
+    private func token(_ id: String) -> String? { readToken(id) ?? defaults.string(forKey: fallbackKey(id)) }
+
+    /// Whether the last token went into the Keychain. If the Keychain refuses (some sideloaded or unsigned builds have no
+    /// access to it) the token is kept in the app's own private storage instead, so the app still works.
+    private(set) var usesKeychain = true
+    private func fallbackKey(_ id: String) -> String { "token-\(id)" }
+
     private func writeToken(_ id: String, _ token: String) {
         let data = Data(token.utf8)
-        let status = SecItemUpdate(query(id) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        var status = SecItemUpdate(query(id) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
             var add = query(id)
             add[kSecValueData as String] = data
             add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(add as CFDictionary, nil)
+            status = SecItemAdd(add as CFDictionary, nil)
         }
+        usesKeychain = status == errSecSuccess
+        if usesKeychain { defaults.removeObject(forKey: fallbackKey(id)) } else { defaults.set(token, forKey: fallbackKey(id)) }
     }
 
-    private func deleteToken(_ id: String) { SecItemDelete(query(id) as CFDictionary) }
+    private func deleteToken(_ id: String) {
+        SecItemDelete(query(id) as CFDictionary)
+        defaults.removeObject(forKey: fallbackKey(id))
+    }
 }
 
 final class ShortcutStore {

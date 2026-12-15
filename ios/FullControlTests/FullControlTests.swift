@@ -138,6 +138,7 @@ final class PinningTests: XCTestCase {
         let store = PcStore(defaults: defaults, service: "app.fullcontrol.ios.tests.\(UUID().uuidString)")
         let pc = Pc(id: "1", name: "Desk", host: "10.0.0.2", port: 8443, token: String(repeating: "a", count: 64), fingerprint: String(repeating: "b", count: 64))
         store.save([pc])
+        // the list itself never holds the token (it is in the Keychain, or in a separate private entry if the Keychain refuses)
         XCTAssertFalse(String(decoding: defaults.data(forKey: "pcs") ?? Data(), as: UTF8.self).contains(pc.token))
         XCTAssertEqual(store.load().first, pc)
         store.save([])
