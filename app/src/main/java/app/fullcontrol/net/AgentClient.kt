@@ -209,6 +209,30 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         override fun close() = connection.disconnect()
     }
 
+    /** What [linkTest] found out about the network between the phone and the PC. */
+    class LinkTest(val pingMs: Long, val downloadKilobytes: Int, val downloadMs: Long) {
+        val megabitsPerSecond: Double get() = downloadKilobytes * 1024.0 * 8 / 1_000_000 / (downloadMs.coerceAtLeast(1) / 1000.0)
+    }
+
+    /**
+     * Times a few tiny requests (the delay) and one plain download of [kilobytes] KB, over the same connection path the
+     * picture stream uses. If the download is slow, the network is the problem; if it is fast but the stream is slow, the
+     * stream is.
+     */
+    fun linkTest(pc: Pc, kilobytes: Int = 256): LinkTest {
+        val pings = (1..5).map {
+            val started = System.nanoTime()
+            call(pc, "GET", "/ping")
+            (System.nanoTime() - started) / 1_000_000
+        }.sorted()
+        val started = System.nanoTime()
+        val reply = call(pc, "GET", "/speedtest?kb=$kilobytes", readTimeoutMs = 60_000)
+        val took = (System.nanoTime() - started) / 1_000_000
+        if (reply.code == 404) throw AgentError.Other("This PC's agent is too old for the speed test. Update it.")
+        if (reply.code != 200) throw AgentError.Other("The speed test answered with error ${reply.code}")
+        return LinkTest(pings[pings.size / 2], reply.bytes.size / 1024, took)
+    }
+
     private val ackThread = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "screen-acks").apply { isDaemon = true } }
 
     /**

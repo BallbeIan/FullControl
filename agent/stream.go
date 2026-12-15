@@ -91,6 +91,7 @@ func streamHandler(src screenSource) http.Handler {
 				if flow != nil {
 					flow.sentAt[(flow.sent.Load()+1)%int64(len(flow.sentAt))].Store(time.Now().UnixNano())
 				}
+				writeStart := time.Now()
 				control.SetWriteDeadline(time.Now().Add(10 * time.Second)) // a stuck phone must not hold the stream for ever
 				var head [4]byte
 				binary.BigEndian.PutUint32(head[:], uint32(len(jpegBytes)))
@@ -103,6 +104,14 @@ func streamHandler(src screenSource) http.Handler {
 					return
 				}
 				flusher.Flush()
+				took := time.Since(writeStart)
+				stats.writes++
+				stats.writeTotal += took
+				stats.writeWorst = max(stats.writeWorst, took)
+				stats.bytesWritten += int64(len(jpegBytes))
+				if took > 2*time.Second {
+					log.Printf("screen stream: a %d KB picture took %.1f s to send (the network between the PC and the phone is slow, or the phone is not reading)", len(jpegBytes)/1024, took.Seconds())
+				}
 				sent++
 				if flow != nil {
 					flow.sent.Add(1)
@@ -116,6 +125,10 @@ func streamHandler(src screenSource) http.Handler {
 type streamStats struct {
 	frames          int
 	capture, encode time.Duration
+	writes          int
+	writeTotal      time.Duration // time spent handing pictures to the network (long means the link or the phone is slow)
+	writeWorst      time.Duration
+	bytesWritten    int64
 }
 
 func (s *streamStats) log(sent int, took time.Duration, flow *streamFlow) {
@@ -125,6 +138,10 @@ func (s *streamStats) log(sent int, took time.Duration, flow *streamFlow) {
 	extra := ""
 	if flow != nil {
 		extra = fmt.Sprintf("; the link was too slow for full-size pictures %d times, final quality level %.2f", flow.slow.Load(), flow.currentLevel())
+	}
+	if s.writes > 0 {
+		extra += fmt.Sprintf("; sending to the network: %d KB a picture, %d ms on average, %d ms at worst",
+			s.bytesWritten/int64(s.writes)/1024, (s.writeTotal / time.Duration(s.writes)).Milliseconds(), s.writeWorst.Milliseconds())
 	}
 	log.Printf("screen stream ended: %d pictures sent in %.1fs (%.1f a second); per picture: capture %d ms, encode %d ms%s",
 		sent, took.Seconds(), float64(sent)/took.Seconds(), (s.capture / time.Duration(s.frames)).Milliseconds(), (s.encode / time.Duration(s.frames)).Milliseconds(), extra)
@@ -333,5 +350,28 @@ func ackHandler() http.Handler {
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+// speedTestHandler serves GET /speedtest?kb=256: that many kilobytes of data that does not compress, so the phone can time
+// a plain download over the very same path the picture stream uses (the phone's "Speed" readout does). If this is fast and
+// the stream is slow the stream is at fault; if this is slow too, the network between the phone and the PC is.
+func speedTestHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		kb := intParam(r, "kb", 256, 1, 4096)
+		block := make([]byte, 1024)
+		seed := uint32(time.Now().UnixNano())
+		for i := range block {
+			seed = seed*1664525 + 1013904223
+			block[i] = byte(seed >> 24)
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", strconv.Itoa(kb*1024))
+		w.Header().Set("Cache-Control", "no-store")
+		for i := 0; i < kb; i++ {
+			if _, err := w.Write(block); err != nil {
+				return
+			}
+		}
 	})
 }

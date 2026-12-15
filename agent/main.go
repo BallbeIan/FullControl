@@ -183,6 +183,7 @@ const powerDelay = 700 * time.Millisecond
 // newHandler builds everything the agent serves. Every route needs the token.
 func newHandler(token string, svc services, delay time.Duration) http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/speedtest", speedTestHandler())
 	mux.HandleFunc("/ping", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true})
 	})

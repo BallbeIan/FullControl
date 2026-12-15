@@ -43,6 +43,12 @@ Double-click the .exe and choose Yes, or from an administrator terminal:
 CI runs this whole cycle on a Windows runner and checks that commands run as SYSTEM and the screen comes back through
 the helper. Not yet tried: the lock/sign-in screen, fast user switching, and multiple monitors.
 
+## Speed test
+
+`GET /speedtest?kb=256` returns that many KB of incompressible data. The app's **Speed** readout times five `/ping`s and one
+such download and shows delay and plain Mbit/s next to the stream's pictures/s. The agent log's `screen stream ended` line
+also reports how long handing each picture to the network took. Together they tell a slow network from a slow stream.
+
 ## Updating
 
 `fullcontrol-agent.exe update` (Start menu: **Check for FullControl updates**) asks github.com which release is the newest

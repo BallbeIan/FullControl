@@ -168,6 +168,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Times the network between the phone and a PC (delay and a plain download), for the screen view's Speed readout. */
+    suspend fun linkTest(pc: Pc) = api(pc).linkTest()
+
     /**
      * The PC's screen as a stream of JPEG pictures: the live stream if the agent has it, otherwise (an older agent)
      * one picture after another, about ten a second. Ends if the connection drops; the caller reconnects.

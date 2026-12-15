@@ -110,6 +110,13 @@ class AgentClientTest {
     }
 
     @Test
+    fun theLinkTestMeasuresTheNetwork() {
+        val result = client.linkTest(pc(), kilobytes = 128)
+        assertEquals(128, result.downloadKilobytes)
+        assertTrue(result.megabitsPerSecond > 0.5) // loopback: far faster than this
+    }
+
+    @Test
     fun theStreamNeedsTheToken() {
         try {
             client.openScreenStream(pc(token = "wrong"), width = 640)

@@ -67,6 +67,9 @@ interface PcApi {
      * Fails with [app.fullcontrol.net.AgentError.StreamUnsupported] on an agent that is too old; then use [screen] repeatedly.
      */
     fun screenStream(width: Int): Flow<ByteArray>
+
+    /** Times the network between the phone and the PC, see [app.fullcontrol.net.AgentClient.linkTest]. */
+    suspend fun linkTest(): app.fullcontrol.net.AgentClient.LinkTest
     suspend fun input(event: InputEvent)
 }
 
@@ -99,6 +102,8 @@ class AgentPcApi(private val client: AgentClient, private val pc: Pc, private va
         if (!supports(Feature.Screen)) nope()
         return withContext(Dispatchers.IO) { client.screen(pc, width) }
     }
+
+    override suspend fun linkTest() = withContext(Dispatchers.IO) { client.linkTest(pc) }
 
     override fun screenStream(width: Int): Flow<ByteArray> {
         if (!supports(Feature.Screen)) nope()
@@ -144,5 +149,6 @@ object UnsupportedApi : PcApi {
     override suspend fun run(command: String) = nope()
     override suspend fun screen(width: Int) = nope()
     override fun screenStream(width: Int): Flow<ByteArray> = nope()
+    override suspend fun linkTest() = nope()
     override suspend fun input(event: InputEvent) = nope()
 }

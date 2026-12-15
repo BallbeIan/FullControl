@@ -119,6 +119,20 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var stats by remember { mutableStateOf("Waiting for pictures…") }
+    var link by remember { mutableStateOf("Testing the connection…") }
+    // With the readout open, also time the plain network path: a few tiny requests and one 256 KB download.
+    LaunchedEffect(pc.id, showStats) {
+        if (!showStats) return@LaunchedEffect
+        link = "Testing the connection…"
+        link = try {
+            val r = vm.linkTest(pc)
+            "Network: delay %d ms · plain download %.1f Mbit/s (%d KB in %.1f s)".format(r.pingMs, r.megabitsPerSecond, r.downloadKilobytes, r.downloadMs / 1000.0)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AgentError) {
+            "Network test failed: ${e.message}"
+        }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Ask for about as many pixels as the phone's screen is wide: more would only cost time.
     val width = (LocalConfiguration.current.screenWidthDp * LocalDensity.current.density).toInt().coerceIn(640, 1280)
@@ -227,7 +241,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
         )
         if (showStats) {
             Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), shape = CircleShape, color = Color(0xE6303033)) {
-                Text(stats, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 12.sp)
+                Text(stats + "\n" + link, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 12.sp)
             }
         }
         problem?.let {

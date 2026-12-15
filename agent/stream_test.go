@@ -388,3 +388,30 @@ func TestOnASlowLinkPicturesAreShrunkSoTheyStayFresh(t *testing.T) {
 		t.Fatalf("adapting did not help enough: %v against %v", after.meanAge, before.meanAge)
 	}
 }
+
+func TestSpeedTestSendsTheRequestedAmount(t *testing.T) {
+	srv := httptest.NewServer(speedTestHandler())
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "?kb=64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if len(data) != 64*1024 || resp.ContentLength != 64*1024 {
+		t.Fatalf("got %d bytes (content length %d)", len(data), resp.ContentLength)
+	}
+	var distinct [256]bool
+	for _, b := range data {
+		distinct[b] = true
+	}
+	n := 0
+	for _, d := range distinct {
+		if d {
+			n++
+		}
+	}
+	if n < 200 {
+		t.Fatalf("the data only uses %d different byte values, so a compressing link could cheat", n)
+	}
+}
