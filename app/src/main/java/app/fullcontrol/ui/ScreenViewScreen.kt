@@ -4,8 +4,6 @@ import android.graphics.BitmapFactory
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.PaddingValues
@@ -212,24 +210,28 @@ private fun click(at: Offset, size: IntSize, button: String = "left", double: Bo
         (at.x / size.width).coerceIn(0f, 1f), (at.y / size.height).coerceIn(0f, 1f), button, double,
     )
 
-/** Keys and shortcuts in one scrolling row, and a box whose text goes to the PC as it is typed. */
+/** Three rows of keys and shortcuts, and a box whose text goes to the PC as it is typed. */
 @Composable
 private fun KeyBar(resetTyping: Int, onKey: (String, List<String>) -> Unit, onText: (String) -> Unit) {
     // What the PC has been sent so far: every change to the box is sent as it happens (just the difference).
     var typed by remember { mutableStateOf("") }
     LaunchedEffect(resetTyping) { typed = "" }
-    val keys = listOf(
-        "Esc" to ("esc" to emptyList<String>()), "Tab" to ("tab" to emptyList()), "Win" to ("win" to emptyList()),
-        "Backspace" to ("backspace" to emptyList()), "Enter" to ("enter" to emptyList()), "Del" to ("delete" to emptyList()),
-        "←" to ("left" to emptyList()), "↑" to ("up" to emptyList()), "↓" to ("down" to emptyList()), "→" to ("right" to emptyList()),
-        "Ctrl+C" to ("c" to listOf("ctrl")), "Ctrl+V" to ("v" to listOf("ctrl")), "Ctrl+A" to ("a" to listOf("ctrl")),
-        "Alt+Tab" to ("tab" to listOf("alt")), "Alt+F4" to ("f4" to listOf("alt")),
+    val rows = listOf(
+        listOf("Esc" to ("esc" to emptyList<String>()), "Tab" to ("tab" to emptyList()), "Win" to ("win" to emptyList()),
+            "Backspace" to ("backspace" to emptyList()), "Enter" to ("enter" to emptyList())),
+        listOf("←" to ("left" to emptyList<String>()), "↑" to ("up" to emptyList()), "↓" to ("down" to emptyList()), "→" to ("right" to emptyList()),
+            "Del" to ("delete" to emptyList())),
+        listOf("Ctrl+C" to ("c" to listOf("ctrl")), "Ctrl+V" to ("v" to listOf("ctrl")), "Alt+Tab" to ("tab" to listOf("alt")),
+            "Win+R" to ("r" to listOf("win"))),
     )
     Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            keys.forEach { (label, press) ->
-                OutlinedButton({ onKey(press.first, press.second) }, Modifier.height(36.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
-                    Text(label, fontSize = 12.sp, maxLines = 1)
+        rows.forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { (label, press) ->
+                    OutlinedButton(
+                        { onKey(press.first, press.second) }, Modifier.weight(1f).height(36.dp),
+                        contentPadding = PaddingValues(0.dp),
+                    ) { Text(label, fontSize = 12.sp, maxLines = 1) }
                 }
             }
         }

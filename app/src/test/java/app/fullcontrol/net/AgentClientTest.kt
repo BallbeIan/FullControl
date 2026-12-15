@@ -119,6 +119,14 @@ class AgentClientTest {
     }
 
     @Test
+    fun theQuickKeysAreAccepted() {
+        val shortcuts = listOf("c" to listOf("ctrl"), "v" to listOf("ctrl"), "tab" to listOf("alt"), "r" to listOf("win"), "win" to emptyList())
+        for ((key, modifiers) in shortcuts) {
+            client.input(pc(), org.json.JSONObject().put("type", "key").put("key", key).put("modifiers", org.json.JSONArray(modifiers)))
+        }
+    }
+
+    @Test
     fun typingWithBackspacesIsAccepted() {
         client.input(pc(), org.json.JSONObject().put("type", "text").put("text", "hello\b\bp"))
     }
