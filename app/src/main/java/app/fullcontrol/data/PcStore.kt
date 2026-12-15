@@ -1,0 +1,44 @@
+package app.fullcontrol.data
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Keeps the list of PCs in the app's private storage (not readable by other apps; backups are disabled). */
+class PcStore(context: Context) {
+    private val prefs = context.getSharedPreferences("pcs", Context.MODE_PRIVATE)
+
+    fun load(): List<Pc> {
+        val raw = prefs.getString(KEY, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            List(array.length()) { i ->
+                val o = array.getJSONObject(i)
+                Pc(
+                    id = o.getString("id"),
+                    name = o.getString("name"),
+                    host = o.getString("host"),
+                    port = o.getInt("port"),
+                    token = o.getString("token"),
+                    fingerprint = o.getString("fingerprint"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun save(pcs: List<Pc>) {
+        val array = JSONArray()
+        pcs.forEach {
+            array.put(
+                JSONObject()
+                    .put("id", it.id).put("name", it.name).put("host", it.host)
+                    .put("port", it.port).put("token", it.token).put("fingerprint", it.fingerprint),
+            )
+        }
+        prefs.edit().putString(KEY, array.toString()).apply()
+    }
+
+    private companion object {
+        const val KEY = "list"
+    }
+}

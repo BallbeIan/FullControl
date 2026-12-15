@@ -18,10 +18,10 @@ android {
 
     defaultConfig {
         applicationId = "app.fullcontrol"
-        minSdk = 26
+        minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
 
     signingConfigs {
@@ -65,4 +65,10 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+
+    testImplementation("junit:junit:4.13.2")
+    // org.json for JVM unit tests (on the phone the platform provides it)
+    testImplementation("org.json:json:20240303")
 }

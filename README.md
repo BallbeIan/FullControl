@@ -2,14 +2,14 @@
 
 Control your Windows PCs from your Android phone, over your local network or Tailscale.
 
-**Status: early development (0.1).** The Android app is only a skeleton so far; the Windows agent answers `/ping` and
-`/info`.
+**Status: early development (0.2).** The app can store PCs and shows whether each one is online. The Windows agent answers
+`/ping` and `/info`. Controlling the PC (power, commands, files, screen) is not built yet.
 
 ## Install
 
 Get the files from the [latest release](../../releases/latest):
 
-1. **Phone:** download `FullControl-<version>.apk` on your Android phone (Android 8.0 or newer) and open it.
+1. **Phone:** download `FullControl-<version>.apk` on your Android phone (Android 10 or newer) and open it.
 2. **Windows PC:** download `FullControl-agent-<version>.exe` and run it. It prints a token and a certificate
    fingerprint, which the app will use to pair with it. Windows SmartScreen may warn that the publisher is unknown,
    because the file is not code-signed: choose "More info", then "Run anyway".

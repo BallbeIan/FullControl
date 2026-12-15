@@ -110,7 +110,7 @@ jobs:
           cat > notes.md <<NOTES
           ## Install
 
-          1. Download **\`$APP-$VERSION.apk\`** below on your Android phone (Android 8.0 or newer) and open it.
+          1. Download **\`$APP-$VERSION.apk\`** below on your Android phone (Android 10 or newer) and open it.
           2. Download **\`$APP-agent-$VERSION.exe\`** on your Windows PC and run it. It prints a token and a certificate fingerprint.
 
           Full steps are in the README. This APK is signed with FullControl's own key: if a Google Play version is available, uninstall this one before installing it.
