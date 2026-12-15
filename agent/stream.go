@@ -89,7 +89,13 @@ func streamHandler(src screenSource) http.Handler {
 				return
 			case jpegBytes := <-frames:
 				if flow != nil {
-					flow.sentAt[(flow.sent.Load()+1)%int64(len(flow.sentAt))].Store(time.Now().UnixNano())
+					// Counted as sent BEFORE it is written: the phone can acknowledge a picture the moment it has read it, which can be
+					// before the write call returns, and an acknowledgement for a picture not yet counted would be thrown away.
+					n := flow.sent.Load() + 1
+					flow.sentAt[n%int64(len(flow.sentAt))].Store(time.Now().UnixNano())
+					flow.cumBytes[n%int64(len(flow.cumBytes))].Store(flow.totalBytes.Add(int64(len(jpegBytes) + 4)))
+					flow.sent.Add(1)
+					flow.unqueued(len(jpegBytes))
 				}
 				writeStart := time.Now()
 				control.SetWriteDeadline(time.Now().Add(10 * time.Second)) // a stuck phone must not hold the stream for ever
@@ -113,12 +119,6 @@ func streamHandler(src screenSource) http.Handler {
 					log.Printf("screen stream: a %d KB picture took %.1f s to send (the network between the PC and the phone is slow, or the phone is not reading)", len(jpegBytes)/1024, took.Seconds())
 				}
 				sent++
-				if flow != nil {
-					n := flow.sent.Load() + 1
-					flow.cumBytes[n%int64(len(flow.cumBytes))].Store(flow.totalBytes.Add(int64(len(jpegBytes) + 4)))
-					flow.sent.Add(1)
-					flow.unqueued(len(jpegBytes))
-				}
 			}
 		}
 	})
