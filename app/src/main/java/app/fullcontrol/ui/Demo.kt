@@ -1,5 +1,6 @@
 package app.fullcontrol.ui
 
+import app.fullcontrol.control.DemoWorld
 import app.fullcontrol.data.Pc
 import app.fullcontrol.net.AgentInfo
 
@@ -18,7 +19,7 @@ fun demoPcs(): List<Pc> = listOf(
 private fun demo(id: String, name: String, state: String) =
     Pc(id = id, name = name, host = "demo", port = 8443, token = state, fingerprint = "", demo = true)
 
-fun demoStatus(pc: Pc): PcStatus = when (pc.token) {
+fun demoStatus(pc: Pc): PcStatus = if (pc.id in DemoWorld.off) PcStatus.Offline else when (pc.token) {
     "online-long" -> PcStatus.Online(AgentInfo(pc.name, "windows", "amd64", "0.2", 3 * DAY + 4 * HOUR))
     "online-short" -> PcStatus.Online(AgentInfo(pc.name, "windows", "amd64", "0.2", 5 * HOUR + 12 * 60))
     "bad-token" -> PcStatus.BadToken

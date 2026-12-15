@@ -7,8 +7,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.compose.runtime.mutableStateListOf
+import app.fullcontrol.control.CommandResult
+import app.fullcontrol.control.DemoPcApi
+import app.fullcontrol.control.DemoWorld
+import app.fullcontrol.control.MediaKey
+import app.fullcontrol.control.MediaState
+import app.fullcontrol.control.PcApi
+import app.fullcontrol.control.PowerAction
+import app.fullcontrol.control.UnsupportedApi
 import app.fullcontrol.data.Pc
 import app.fullcontrol.data.PcStore
+import app.fullcontrol.data.Shortcut
+import app.fullcontrol.data.ShortcutStore
 import app.fullcontrol.net.AgentClient
 import app.fullcontrol.net.AgentError
 import app.fullcontrol.net.AgentInfo
@@ -27,6 +38,18 @@ sealed interface PcStatus {
 }
 
 enum class AddStage { Address, ConfirmCertificate, Token }
+
+/** Where the user is in the app. The view model keeps a back stack of these. */
+sealed interface Route {
+    data object Home : Route
+    data object Add : Route
+    data class Detail(val pcId: String) : Route
+    data class Commands(val pcId: String, val initial: String = "") : Route
+    data class Screen(val pcId: String) : Route
+}
+
+/** One run in the command window: what was typed and what came back (null while still running). */
+data class CommandEntry(val command: String, val result: CommandResult?)
 
 data class AddState(
     val stage: AddStage = AddStage.Address,
@@ -49,6 +72,130 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var add by mutableStateOf(AddState())
         private set
 
+    // ---- Navigation ----
+
+    val stack = mutableStateListOf<Route>(Route.Home)
+    val route: Route get() = stack.last()
+
+    fun open(route: Route) {
+        if (route is Route.Add) startAdd()
+        stack.add(route)
+    }
+
+    /** Back: steps through the add flow first, then pops a screen. Returns false at the home screen. */
+    fun back(): Boolean {
+        if (route is Route.Add && add.stage != AddStage.Address) {
+            backInAdd()
+            return true
+        }
+        if (stack.size <= 1) return false
+        stack.removeAt(stack.lastIndex)
+        return true
+    }
+
+    /** Leaves the add flow entirely (back only steps back through it). */
+    fun close() {
+        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+    }
+
+    fun replaceTop(route: Route) {
+        stack[stack.lastIndex] = route
+    }
+
+    fun pc(id: String): Pc? = pcs.firstOrNull { it.id == id }
+
+    // ---- Messages shown briefly at the bottom of the screen ----
+
+    var toast by mutableStateOf<String?>(null)
+        private set
+
+    fun say(message: String) {
+        toast = message
+    }
+
+    fun clearToast() {
+        toast = null
+    }
+
+    // ---- Controlling a PC ----
+
+    private val apis = mutableMapOf<String, PcApi>()
+    private fun api(pc: Pc): PcApi =
+        if (pc.demo) apis.getOrPut(pc.id) { DemoPcApi(pc.id, pc.name) } else UnsupportedApi
+
+    fun supported(pc: Pc) = api(pc).supported
+
+    val media = mutableStateMapOf<String, MediaState>()
+
+    /** Runs a control request, turning a failure into a message instead of a crash. */
+    private fun control(pc: Pc, block: suspend (PcApi) -> Unit) {
+        viewModelScope.launch {
+            try {
+                block(api(pc))
+            } catch (e: AgentError) {
+                say(e.message ?: "Something went wrong")
+            }
+        }
+    }
+
+    fun power(pc: Pc, action: PowerAction) = control(pc) { api ->
+        api.power(action)
+        when (action) {
+            PowerAction.Lock -> say("${pc.name} is locked")
+            else -> {
+                say("${action.doing} ${pc.name}…")
+                status[pc.id] = PcStatus.Offline
+                if (action == PowerAction.Restart && pc.demo) {
+                    delay(4000)
+                    DemoWorld.off -= pc.id
+                    refresh(pc)
+                }
+            }
+        }
+    }
+
+    fun loadMedia(pc: Pc) = control(pc) { media[pc.id] = it.media() }
+    fun mediaKey(pc: Pc, key: MediaKey) = control(pc) { media[pc.id] = it.mediaKey(key) }
+    fun setVolume(pc: Pc, percent: Int) = control(pc) { media[pc.id] = it.setVolume(percent) }
+
+    // ---- Commands ----
+
+    private val shortcutStore = ShortcutStore(app)
+    var shortcuts by mutableStateOf(shortcutStore.load())
+        private set
+
+    fun saveShortcut(name: String, command: String) {
+        shortcuts = shortcuts + Shortcut(name.trim(), command.trim())
+        shortcutStore.save(shortcuts)
+    }
+
+    fun deleteShortcut(shortcut: Shortcut) {
+        shortcuts = shortcuts - shortcut
+        shortcutStore.save(shortcuts)
+    }
+
+    /** What was run on each PC this session, oldest first. Not saved. */
+    val history = mutableStateMapOf<String, List<CommandEntry>>()
+
+    fun run(pc: Pc, command: String) {
+        val text = command.trim()
+        if (text.isEmpty()) return
+        val before = history[pc.id].orEmpty()
+        history[pc.id] = before + CommandEntry(text, null)
+        viewModelScope.launch {
+            val result = try {
+                api(pc).run(text)
+            } catch (e: AgentError) {
+                CommandResult(e.message ?: "Failed", 1)
+            }
+            history[pc.id] = history[pc.id].orEmpty().map { if (it.command == text && it.result == null) it.copy(result = result) else it }
+        }
+    }
+
+    fun clearHistory(pc: Pc) {
+        history.remove(pc.id)
+    }
+
     fun refreshAll() = pcs.forEach(::refresh)
 
     fun refresh(pc: Pc) {
@@ -63,6 +210,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun remove(pc: Pc) {
         pcs = pcs.filterNot { it.id == pc.id }
         status.remove(pc.id)
+        media.remove(pc.id)
+        history.remove(pc.id)
+        apis.remove(pc.id)
         store.save(pcs)
     }
 

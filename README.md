@@ -2,8 +2,9 @@
 
 Control your Windows PCs from your Android phone, over your local network or Tailscale.
 
-**Status: early development (0.3).** The app can store PCs and shows whether each one is online. The Windows agent answers
-`/ping` and `/info`. Controlling the PC (power, commands, files, screen) is not built yet.
+**Status: early development (0.4).** The app stores your PCs and shows whether each is online, and has screens for power,
+media and volume, commands and screen view. Those controls work against built-in **demo PCs** only for now; the Windows
+agent answers `/ping` and `/info` and does not do the controls yet. Add the demo PCs from the home screen to look around.
 
 ## Install
 
