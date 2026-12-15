@@ -10,7 +10,12 @@ import (
 // The real screen through the real stream handler, while the mouse pointer keeps moving so every picture differs: how
 // many pictures a second does a client get? (A CI runner has a small virtual screen and a slow CPU, so the bar is low;
 // the log line shows the actual figure.)
-func TestRealStreamSpeed(t *testing.T) {
+func TestRealStreamSpeed(t *testing.T) { realStreamSpeed(t, "") }
+
+// The same with partial pictures (tiles=1): a moving pointer changes only a small rectangle, so messages are tiny.
+func TestRealStreamSpeedWithTiles(t *testing.T) { realStreamSpeed(t, "&tiles=1") }
+
+func realStreamSpeed(t *testing.T, extra string) {
 	if _, err := (osScreen{}).Capture(1280); err != nil {
 		t.Skipf("no screen available here: %v", err)
 	}
@@ -32,7 +37,7 @@ func TestRealStreamSpeed(t *testing.T) {
 		}
 	}()
 
-	resp, err := http.Get(srv.URL + "?width=1280&quality=60&fps=30")
+	resp, err := http.Get(srv.URL + "?width=1280&quality=60&fps=30"+extra)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("%v %v", err, resp)
 	}
@@ -40,7 +45,7 @@ func TestRealStreamSpeed(t *testing.T) {
 	const seconds = 3
 	widths := readFrames(t, resp.Body, seconds*time.Second)
 	fps := float64(len(widths)) / seconds
-	t.Logf("real screen stream: %d pictures in %d s = %.1f a second (each decoded by the test)", len(widths), seconds, fps)
+	t.Logf("real screen stream%s: %d messages in %d s = %.1f a second", extra, len(widths), seconds, fps)
 	if fps < 10 {
 		t.Fatalf("only %.1f pictures a second", fps)
 	}

@@ -92,6 +92,10 @@ func readFrames(t *testing.T, body io.Reader, d time.Duration) []int {
 				got <- frame{err: err}
 				return
 			}
+			if len(data) >= 4 && string(data[:4]) == tileMagic { // a partial picture: counted, not decoded here
+				got <- frame{w: -1}
+				continue
+			}
 			img, err := jpeg.Decode(bytes.NewReader(data))
 			if err != nil {
 				got <- frame{err: err}
