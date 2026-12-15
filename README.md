@@ -36,6 +36,15 @@ uninstall this one before installing it, because Play signs with a different key
 Until the installer is code-signed (see [Code signing policy](#code-signing-policy)), Windows SmartScreen may say the publisher
 is unknown. Choose **More info**, then **Run anyway**, and compare the file's SHA-256 with the `.sha256` file on the release.
 
+### iPad and iPhone
+
+Download `FullControl-<version>-unsigned.ipa` from the [latest release](https://github.com/BallbeIan/FullControl/releases/latest) and install it
+with a sideloading tool such as [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io), which sign it with your own Apple ID.
+With a free Apple ID the app stops opening after 7 days and has to be installed again (a paid developer account removes that limit).
+It does the same as the Android app (QR pairing, screen view, power, commands) except that it has no built-in updater: install the newer
+`.ipa` over it. The source is in `ios/` (open it with `xcodegen generate`, see `ios/project.yml`). This version has been built and unit-tested
+in an iPad simulator but not yet tried on a real iPad.
+
 ## Not done yet
 
 - Real hardware testing so far is limited to Windows build machines in CI; please report problems with specific hardware
