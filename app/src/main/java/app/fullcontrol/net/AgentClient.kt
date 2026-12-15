@@ -24,6 +24,8 @@ data class AgentInfo(
     val arch: String,
     val agentVersion: String,
     val uptimeSeconds: Long,
+    /** What the agent can do, e.g. "power". Empty for agents older than 0.5. */
+    val capabilities: Set<String> = emptySet(),
 )
 
 /** Why talking to an agent failed. */
@@ -70,35 +72,60 @@ class AgentClient(private val timeoutMs: Int = 4000) {
 
     /** `GET /info`, authenticated with the PC's token and pinned to its fingerprint. */
     fun info(pc: Pc): AgentInfo {
+        val reply = call(pc, "GET", "/info")
+        if (reply.code != 200) throw AgentError.Other("The PC answered with error ${reply.code}")
+        try {
+            val json = JSONObject(reply.body)
+            val capabilities = json.optJSONArray("capabilities")
+            return AgentInfo(
+                name = json.optString("name", pc.host),
+                os = json.optString("os"),
+                arch = json.optString("arch"),
+                agentVersion = json.optString("agentVersion"),
+                uptimeSeconds = json.optLong("uptimeSeconds", -1),
+                capabilities = if (capabilities == null) emptySet() else (0 until capabilities.length()).map { capabilities.getString(it) }.toSet(),
+            )
+        } catch (e: org.json.JSONException) {
+            throw AgentError.Other("The PC sent an unexpected reply")
+        }
+    }
+
+    /**
+     * `POST /power/<action>` (lock, sleep, restart, shutdown). The agent answers first and acts a moment later, so a
+     * successful return means "accepted", not "done".
+     */
+    fun power(pc: Pc, action: String) {
+        val reply = call(pc, "POST", "/power/$action")
+        when (reply.code) {
+            200 -> Unit
+            404 -> throw AgentError.Other("This PC's agent doesn't know that action. Update the agent on the PC.")
+            501 -> throw AgentError.Other("This PC can't do that.")
+            else -> throw AgentError.Other("The PC answered with error ${reply.code}")
+        }
+    }
+
+    private class Reply(val code: Int, val body: String)
+
+    /** One authenticated, pinned HTTPS request. A 401 becomes [AgentError.Unauthorized]; other codes are returned. */
+    private fun call(pc: Pc, method: String, path: String): Reply {
         val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(PinnedTrust(pc.fingerprint)), null) }
-        val connection = URL("https://${hostPart(pc.host)}:${pc.port}/info").openConnection() as HttpsURLConnection
+        val connection = URL("https://${hostPart(pc.host)}:${pc.port}$path").openConnection() as HttpsURLConnection
         connection.sslSocketFactory = context.socketFactory
         // Safe to accept any name: the certificate itself is pinned, which is stricter than a name check.
         connection.hostnameVerifier = HostnameVerifier { _, _ -> true }
         connection.connectTimeout = timeoutMs
         connection.readTimeout = timeoutMs
+        connection.requestMethod = method
         connection.setRequestProperty("Authorization", "Bearer ${pc.token}")
         try {
-            when (val code = connection.responseCode) {
-                200 -> {
-                    val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                    return AgentInfo(
-                        name = json.optString("name", pc.host),
-                        os = json.optString("os"),
-                        arch = json.optString("arch"),
-                        agentVersion = json.optString("agentVersion"),
-                        uptimeSeconds = json.optLong("uptimeSeconds", -1),
-                    )
-                }
-                401 -> throw AgentError.Unauthorized()
-                else -> throw AgentError.Other("The PC answered with error $code")
-            }
+            val code = connection.responseCode
+            if (code == 401) throw AgentError.Unauthorized()
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            return Reply(code, stream?.bufferedReader()?.use { it.readText() }.orEmpty())
         } catch (e: SSLException) {
             throw if (e.hasCause<PinMismatch>()) AgentError.CertMismatch() else AgentError.Unreachable(e)
         } catch (e: IOException) {
             throw AgentError.Unreachable(e)
-        } catch (e: org.json.JSONException) {
-            throw AgentError.Other("The PC sent an unexpected reply")
         } finally {
             connection.disconnect()
         }

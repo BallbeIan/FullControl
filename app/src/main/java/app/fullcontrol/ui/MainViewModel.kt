@@ -9,7 +9,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.mutableStateListOf
 import app.fullcontrol.control.CommandResult
+import app.fullcontrol.control.AgentPcApi
 import app.fullcontrol.control.DemoPcApi
+import app.fullcontrol.control.Feature
 import app.fullcontrol.control.DemoWorld
 import app.fullcontrol.control.MediaKey
 import app.fullcontrol.control.MediaState
@@ -120,10 +122,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Controlling a PC ----
 
     private val apis = mutableMapOf<String, PcApi>()
-    private fun api(pc: Pc): PcApi =
-        if (pc.demo) apis.getOrPut(pc.id) { DemoPcApi(pc.id, pc.name) } else UnsupportedApi
 
-    fun supported(pc: Pc) = api(pc).supported
+    /** Demo PCs keep their own state; a real PC is rebuilt each time from what its agent last said it can do. */
+    private fun api(pc: Pc): PcApi {
+        if (pc.demo) return apis.getOrPut(pc.id) { DemoPcApi(pc.id, pc.name) }
+        val info = (status[pc.id] as? PcStatus.Online)?.info ?: return UnsupportedApi
+        return AgentPcApi(client, pc, info.capabilities)
+    }
+
+    fun supports(pc: Pc, feature: Feature) = api(pc).supports(feature)
 
     val media = mutableStateMapOf<String, MediaState>()
 
@@ -145,10 +152,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             else -> {
                 say("${action.doing} ${pc.name}…")
                 status[pc.id] = PcStatus.Offline
-                if (action == PowerAction.Restart && pc.demo) {
-                    delay(4000)
-                    DemoWorld.off -= pc.id
-                    refresh(pc)
+                if (action == PowerAction.Restart) {
+                    if (pc.demo) {
+                        delay(4000)
+                        DemoWorld.off -= pc.id
+                        refresh(pc)
+                    } else {
+                        // Keep checking (every 10 s, for up to 3 minutes) so the PC turns green when it is back.
+                        for (attempt in 1..18) {
+                            delay(10_000)
+                            val now = withContext(Dispatchers.IO) { check(pc) }
+                            if (pcs.any { it.id == pc.id }) status[pc.id] = now
+                            if (now is PcStatus.Online) break
+                        }
+                    }
                 }
             }
         }

@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
+import app.fullcontrol.control.Feature
 import app.fullcontrol.control.MediaKey
 import app.fullcontrol.control.PowerAction
 import app.fullcontrol.data.Pc
@@ -55,12 +56,16 @@ fun DetailScreen(vm: MainViewModel, pcId: String) {
     }
     val status = vm.status[pc.id] ?: PcStatus.Checking
     val online = status is PcStatus.Online
-    val supported = vm.supported(pc)
-    val enabled = online && supported
+    // Each group of controls is on only if the PC is online and its agent says it can do that.
+    val powerOn = online && vm.supports(pc, Feature.Power)
+    val mediaOn = online && vm.supports(pc, Feature.Media)
+    val commandsOn = online && vm.supports(pc, Feature.Commands)
+    val screenOn = online && vm.supports(pc, Feature.Screen)
+    val needsNewerAgent = "This PC's agent can't do this yet. It arrives in a newer agent."
     var confirmPower by remember { mutableStateOf<PowerAction?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
 
-    LaunchedEffect(pc.id, enabled) { if (enabled) vm.loadMedia(pc) }
+    LaunchedEffect(pc.id, mediaOn) { if (mediaOn) vm.loadMedia(pc) }
 
     Page(pc.name, back = "PCs", onBack = { vm.back() }) {
         // ---- Status ----
@@ -95,7 +100,6 @@ fun DetailScreen(vm: MainViewModel, pcId: String) {
             }
             val note = when {
                 !online && status != PcStatus.Checking -> look.detail ?: "This PC can't be reached, so its controls are switched off."
-                online && !supported -> "This PC's agent is too old for the controls below. They arrive in a newer agent."
                 else -> null
             }
             if (note != null) FooterText(note)
@@ -105,19 +109,23 @@ fun DetailScreen(vm: MainViewModel, pcId: String) {
         item { SectionHeader("Power") }
         item {
             Grouped {
-                PowerRow(PowerAction.Lock, Icons.Rounded.Lock, Hue.blue, enabled) { vm.power(pc, PowerAction.Lock) }
+                PowerRow(PowerAction.Lock, Icons.Rounded.Lock, Hue.blue, powerOn) { vm.power(pc, PowerAction.Lock) }
                 Hairline()
-                PowerRow(PowerAction.Sleep, Icons.Rounded.Bedtime, Hue.purple, enabled) { confirmPower = PowerAction.Sleep }
+                PowerRow(PowerAction.Sleep, Icons.Rounded.Bedtime, Hue.purple, powerOn) { confirmPower = PowerAction.Sleep }
                 Hairline()
-                PowerRow(PowerAction.Restart, Icons.Rounded.RestartAlt, Hue.orange, enabled) { confirmPower = PowerAction.Restart }
+                PowerRow(PowerAction.Restart, Icons.Rounded.RestartAlt, Hue.orange, powerOn) { confirmPower = PowerAction.Restart }
                 Hairline()
-                PowerRow(PowerAction.Shutdown, Icons.Rounded.PowerSettingsNew, Hue.red, enabled) { confirmPower = PowerAction.Shutdown }
+                PowerRow(PowerAction.Shutdown, Icons.Rounded.PowerSettingsNew, Hue.red, powerOn) { confirmPower = PowerAction.Shutdown }
             }
+            if (online && !powerOn) FooterText(needsNewerAgent)
         }
 
         // ---- Media and volume ----
         item { SectionHeader("Media & volume") }
-        item { Grouped { MediaPanel(vm, pc, enabled) } }
+        item {
+            Grouped { MediaPanel(vm, pc, mediaOn) }
+            if (online && !mediaOn) FooterText(needsNewerAgent)
+        }
 
         // ---- Commands ----
         item { SectionHeader("Commands") }
@@ -125,17 +133,18 @@ fun DetailScreen(vm: MainViewModel, pcId: String) {
             Grouped {
                 vm.shortcuts.forEach { s ->
                     ListRow(
-                        s.name, subtitle = s.command, enabled = enabled,
+                        s.name, subtitle = s.command, enabled = commandsOn,
                         onClick = { vm.open(Route.Commands(pc.id, s.command)) },
                         leading = { Squircle(Icons.Rounded.Terminal, Hue.teal) }, trailing = { Chevron() },
                     )
                     Hairline()
                 }
                 ListRow(
-                    "Run a command…", enabled = enabled, onClick = { vm.open(Route.Commands(pc.id)) },
+                    "Run a command…", enabled = commandsOn, onClick = { vm.open(Route.Commands(pc.id)) },
                     leading = { Squircle(Icons.Rounded.Terminal, Hue.gray) }, trailing = { Chevron() },
                 )
             }
+            if (online && !commandsOn) FooterText(needsNewerAgent)
         }
 
         // ---- Screen ----
@@ -143,11 +152,12 @@ fun DetailScreen(vm: MainViewModel, pcId: String) {
         item {
             Grouped {
                 ListRow(
-                    "View screen", subtitle = "See the PC's screen and click on it", enabled = enabled,
+                    "View screen", subtitle = "See the PC's screen and click on it", enabled = screenOn,
                     onClick = { vm.open(Route.Screen(pc.id)) },
-                    leading = { Squircle(Icons.Rounded.DesktopWindows, Hue.blue) }, trailing = { Chevron() },
+                    leading = { Squircle(Icons.Rounded.DesktopWindows, if (screenOn) Hue.blue else Hue.gray) }, trailing = { Chevron() },
                 )
             }
+            if (online && !screenOn) FooterText(needsNewerAgent)
         }
 
         // ---- Remove ----

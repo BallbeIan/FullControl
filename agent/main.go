@@ -32,11 +32,13 @@ import (
 	"time"
 )
 
-const version = "0.1"
+// version is set at build time (-ldflags "-X main.version=0.5"); "dev" for local builds.
+var version = "dev"
 
 func main() {
 	port := flag.Int("port", 8443, "port to listen on")
 	dir := flag.String("config", "", "config folder (default: user config dir/FullControl)")
+	dryRun := flag.Bool("dry-run", false, "log power actions instead of doing them (for testing)")
 	flag.Parse()
 
 	if *dir == "" {
@@ -59,29 +61,48 @@ func main() {
 		log.Fatal(err)
 	}
 
+	var pw power = osPower{}
+	if *dryRun {
+		pw = dryRunPower{}
+		log.Print("dry run: power actions are only logged, nothing is locked, slept, restarted or shut down")
+	}
+
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", *port),
+		Handler:           newHandler(token, pw, powerDelay),
+		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	fmt.Printf("FullControl agent %s\nListening on port %d\nToken: %s\nCertificate SHA-256: %s\n", version, *port, token, fingerprint)
+	log.Fatal(srv.ListenAndServeTLS("", ""))
+}
+
+// powerDelay is how long the agent waits after answering a power request before acting, so the reply gets out first.
+const powerDelay = 700 * time.Millisecond
+
+// newHandler builds everything the agent serves. Every route needs the token.
+func newHandler(token string, pw power, delay time.Duration) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ping", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("/info", func(w http.ResponseWriter, r *http.Request) {
 		host, _ := os.Hostname()
+		capabilities := []string{}
+		if pw.Supported() {
+			capabilities = append(capabilities, "power")
+		}
 		writeJSON(w, map[string]any{
 			"name":          host,
 			"os":            runtime.GOOS,
 			"arch":          runtime.GOARCH,
 			"agentVersion":  version,
 			"uptimeSeconds": uptimeSeconds(),
+			"capabilities":  capabilities,
 		})
 	})
-
-	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", *port),
-		Handler:           requireToken(token, mux),
-		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	fmt.Printf("FullControl agent %s\nListening on port %d\nToken: %s\nCertificate SHA-256: %s\n", version, *port, token, fingerprint)
-	log.Fatal(srv.ListenAndServeTLS("", ""))
+	mux.Handle("/power/", powerHandler(pw, delay))
+	return requireToken(token, mux)
 }
 
 // requireToken rejects every request that lacks the right bearer token.

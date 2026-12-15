@@ -9,7 +9,7 @@ object DemoWorld {
 
 /** A pretend PC: keeps its own volume and music, and "shuts down" for real inside [DemoWorld]. */
 class DemoPcApi(private val id: String, private val name: String) : PcApi {
-    override val supported = true
+    override fun supports(feature: Feature) = true
 
     private val tracks = listOf("Midnight City" to "M83", "Resonance" to "HOME", "Nightcall" to "Kavinsky", "Tech Noir" to "Gunship")
     private var track = 0

@@ -23,6 +23,7 @@ class AgentClientTest {
     private lateinit var token: String
     private lateinit var fingerprint: String
     private val client = AgentClient(timeoutMs = 3000)
+    private val agentLog = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     @Before
     fun startAgent() {
@@ -30,7 +31,7 @@ class AgentClientTest {
         assumeNotNull(bin)
         port = ServerSocket(0).use { it.localPort }
         val config = Files.createTempDirectory("fc-agent").toFile()
-        val p = ProcessBuilder(bin, "-port", port.toString(), "-config", config.path).redirectErrorStream(true).start()
+        val p = ProcessBuilder(bin, "-port", port.toString(), "-config", config.path, "-dry-run").redirectErrorStream(true).start()
         process = p
         val reader = p.inputStream.bufferedReader()
         while (true) {
@@ -41,6 +42,10 @@ class AgentClientTest {
                 break
             }
         }
+        // Keep collecting the agent's output: the power tests look for its "power: ..." log lines.
+        Thread {
+            reader.forEachLine { agentLog += it }
+        }.apply { isDaemon = true }.start()
         Thread.sleep(300) // let the listener come up
     }
 
@@ -62,7 +67,8 @@ class AgentClientTest {
         val info = client.info(pc())
         assertEquals("linux", info.os)
         assertTrue(info.name.isNotBlank())
-        assertEquals("0.1", info.agentVersion)
+        assertTrue(info.agentVersion.isNotBlank())
+        assertTrue("power" in info.capabilities)
     }
 
     @Test
@@ -95,6 +101,43 @@ class AgentClientTest {
             client.fingerprintOf("localhost", closed)
             fail("expected Unreachable")
         } catch (e: AgentError.Unreachable) {
+        }
+    }
+
+    private fun waitForLog(text: String): Boolean {
+        repeat(40) {
+            if (agentLog.any { it.contains(text) }) return true
+            Thread.sleep(100)
+        }
+        return false
+    }
+
+    @Test
+    fun everyPowerActionIsAcceptedAndPerformed() {
+        for (action in listOf("lock", "sleep", "restart", "shutdown")) {
+            client.power(pc(), action)
+            assertTrue("agent never performed $action", waitForLog("power: $action (dry run"))
+        }
+    }
+
+    @Test
+    fun powerWithWrongTokenIsUnauthorizedAndDoesNothing() {
+        try {
+            client.power(pc(token = "wrong"), "shutdown")
+            fail("expected Unauthorized")
+        } catch (e: AgentError.Unauthorized) {
+        }
+        Thread.sleep(1200) // longer than the agent's delay before acting
+        assertTrue(agentLog.none { it.contains("power: shutdown") })
+    }
+
+    @Test
+    fun unknownPowerActionIsRefused() {
+        try {
+            client.power(pc(), "format-disk")
+            fail("expected an error")
+        } catch (e: AgentError.Other) {
+            assertTrue(e.message!!.contains("doesn't know"))
         }
     }
 }
