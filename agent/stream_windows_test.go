@@ -37,7 +37,7 @@ func realStreamSpeed(t *testing.T, extra string) {
 		}
 	}()
 
-	resp, err := http.Get(srv.URL + "?width=1280&quality=60&fps=30"+extra)
+	resp, err := http.Get(srv.URL + "?width=1280&quality=60&fps=30" + extra)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("%v %v", err, resp)
 	}
