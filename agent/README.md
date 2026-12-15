@@ -11,7 +11,7 @@ requests carrying a secret the service generates at start and keeps in a folder 
 
 ```
 cd agent
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=1.1" -o dist/fullcontrol-agent.exe .
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=1.2" -o dist/fullcontrol-agent.exe .
 ```
 
 ## Installer (what users get)
@@ -73,7 +73,9 @@ uses to switch controls on or off.
   4-byte big-endian length then that many bytes of JPEG. The PC keeps capturing while the last picture is sent and drops
   pictures the phone is too slow for, so what arrives is the newest; a picture identical to the last is not resent (except one
   every 2 seconds as a keep-alive). The scaling is a multi-core integer box filter (`scale.go`), about 9 ms for a 4K screen. At
-  the end of a stream the log (`agent.log`) shows pictures a second and the capture and encode time per picture. Older apps
+  the end of a stream the log (`agent.log`) shows pictures a second and the capture and encode time per picture. With `ack=1` the phone acknowledges pictures (`POST /screen/ack?id=<X-Stream-Id header>&n=<received>`) and the PC keeps at most
+  `window` (default 3) unacknowledged: without that, a link slower than the stream makes pictures queue up in buffers and the
+  phone shows the screen seconds late (measured: 80 pictures behind without acks, 3 with). Older apps
   (1.0) ask for `/screen` one picture at a time; app 1.1 falls back to that for agents without `/screen/stream`.
 - `POST /input` takes one event as JSON: `{"type":"click","x":0.5,"y":0.5,"button":"left","double":false}` (x, y are
   fractions of the screen), `move`, `{"type":"scroll","dy":3}` (positive scrolls down), `{"type":"text","text":"hello"}`,

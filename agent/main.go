@@ -213,6 +213,11 @@ func newHandler(token string, svc services, delay time.Duration) http.Handler {
 	}
 	mux.Handle("/screen", screen)
 	mux.Handle("/screen/stream", stream)
+	ack := svc.screenRoute
+	if ack == nil {
+		ack = ackHandler()
+	}
+	mux.Handle("/screen/ack", ack)
 	mux.Handle("/input", input)
 	return requireToken(token, mux)
 }

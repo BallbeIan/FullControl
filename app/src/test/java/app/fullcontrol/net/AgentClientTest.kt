@@ -101,7 +101,8 @@ class AgentClientTest {
                 assertTrue("not a JPEG", jpeg.size > 100 && jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte())
                 count++
             }
-            // one picture per request manages a handful a second; the stream should be several times better
+            // one picture per request manages a handful a second; the stream should be several times better. (This also proves
+            // the acknowledgements flow: the agent keeps only 3 pictures in flight, so without them it would stall after 3.)
             assertTrue("only $count pictures in 2 seconds", count >= 12)
         } finally {
             stream.close()

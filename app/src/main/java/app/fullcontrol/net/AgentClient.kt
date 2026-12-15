@@ -155,10 +155,14 @@ class AgentClient(private val timeoutMs: Int = 4000) {
      */
     fun openScreenStream(pc: Pc, width: Int, quality: Int = 60): ScreenStream {
         // An unchanged screen is sent again only every 2 seconds, so a quiet 8 seconds means the connection is dead.
-        val connection = open(pc, "GET", "/screen/stream?width=$width&quality=$quality&fps=30", readTimeoutMs = 8_000)
+        val connection = open(pc, "GET", "/screen/stream?width=$width&quality=$quality&fps=30&ack=1", readTimeoutMs = 8_000)
         try {
             when (val code = connection.responseCode) {
-                200 -> return ScreenStream(connection, java.io.DataInputStream(connection.inputStream.buffered(64 * 1024)))
+                200 -> {
+                    // An agent that knows about acknowledgements names the stream; an older one doesn't, and then none are sent.
+                    val id = connection.getHeaderField("X-Stream-Id")
+                    return ScreenStream(connection, java.io.DataInputStream(connection.inputStream.buffered(64 * 1024)), id?.let { acknowledger(pc, it) })
+                }
                 401 -> throw AgentError.Unauthorized()
                 404 -> throw AgentError.StreamUnsupported()
                 501 -> throw AgentError.Other("This PC can't show its screen.")
@@ -178,19 +182,65 @@ class AgentClient(private val timeoutMs: Int = 4000) {
     }
 
     /** An open screen stream, see [openScreenStream]. */
-    class ScreenStream internal constructor(private val connection: HttpsURLConnection, private val input: java.io.DataInputStream) : java.io.Closeable {
-        /** The next picture (JPEG bytes), or null if the PC ended the stream. */
+    class ScreenStream internal constructor(
+        private val connection: HttpsURLConnection,
+        private val input: java.io.DataInputStream,
+        private val acknowledge: ((Long) -> Unit)?,
+    ) : java.io.Closeable {
+        private var received = 0L
+
+        /**
+         * The next picture (JPEG bytes), or null if the PC ended the stream. Each picture is acknowledged to the PC, which
+         * keeps only a few pictures in flight: without that, pictures a slow link can't carry pile up in buffers and the
+         * phone shows the screen as it was many seconds ago.
+         */
         fun next(): ByteArray? {
             try {
                 val length = try { input.readInt() } catch (e: java.io.EOFException) { return null }
                 if (length !in 1..MAX_FRAME_BYTES) throw AgentError.Other("The PC sent a broken picture")
-                return ByteArray(length).also { input.readFully(it) }
+                val picture = ByteArray(length).also { input.readFully(it) }
+                acknowledge?.invoke(++received)
+                return picture
             } catch (e: IOException) {
                 throw AgentError.Unreachable(e)
             }
         }
 
         override fun close() = connection.disconnect()
+    }
+
+    private val ackThread = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "screen-acks").apply { isDaemon = true } }
+
+    /**
+     * Sends "I have received n pictures" for a stream, on its own thread so reading never waits for it. If acknowledgements
+     * are produced faster than they can be sent, only the newest one is sent (they are cumulative).
+     */
+    private fun acknowledger(pc: Pc, id: String): (Long) -> Unit {
+        val latest = java.util.concurrent.atomic.AtomicLong()
+        val sentUpTo = java.util.concurrent.atomic.AtomicLong()
+        val busy = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun pump() {
+            ackThread.execute {
+                try {
+                    while (true) {
+                        val n = latest.get()
+                        if (n <= sentUpTo.get()) break
+                        call(pc, "POST", "/screen/ack?id=$id&n=$n")
+                        sentUpTo.set(n)
+                    }
+                } catch (e: Exception) {
+                    // a lost acknowledgement is harmless: the next one covers it, and the PC stops waiting after 2 seconds
+                    sentUpTo.set(latest.get())
+                } finally {
+                    busy.set(false)
+                    if (latest.get() > sentUpTo.get() && busy.compareAndSet(false, true)) pump()
+                }
+            }
+        }
+        return { n ->
+            latest.set(n)
+            if (busy.compareAndSet(false, true)) pump()
+        }
     }
 
     /** `POST /input`: one click, scroll, piece of typing or key press, as JSON. */

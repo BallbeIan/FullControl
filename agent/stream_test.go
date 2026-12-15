@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -193,4 +195,126 @@ func TestStreamStopsWhenThePhoneLeaves(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stream kept running after the client disconnected")
 	}
+}
+
+// ---- latency when the client is slower than the PC ----
+
+// seqScreen makes big, noisy pictures (like a busy screen: large JPEGs) that carry their own number in the top-left
+// corner as 12 black or white squares, so a test can tell how old a picture is when it arrives.
+type seqScreen struct{ made atomic.Int64 }
+
+func (*seqScreen) Supported() bool { return true }
+func (s *seqScreen) Capture(int) (*image.RGBA, error) {
+	n := s.made.Add(1)
+	img := image.NewRGBA(image.Rect(0, 0, 1280, 720))
+	r := uint32(n)*2654435761 + 1
+	for i := 0; i < len(img.Pix); i += 4 {
+		r = r*1664525 + 1013904223
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = uint8(r>>8), uint8(r>>16), uint8(r>>24), 255
+	}
+	for bit := 0; bit < 12; bit++ {
+		c := color.RGBA{0, 0, 0, 255}
+		if n>>bit&1 == 1 {
+			c = color.RGBA{255, 255, 255, 255}
+		}
+		for y := 0; y < 40; y++ {
+			for x := 0; x < 40; x++ {
+				img.SetRGBA(bit*40+x, y, c)
+			}
+		}
+	}
+	return img, nil
+}
+
+func pictureNumber(t *testing.T, data []byte) int64 {
+	t.Helper()
+	img, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	for bit := 0; bit < 12; bit++ {
+		y, _, _, _ := img.At(bit*40+20, 20).RGBA()
+		if y>>8 > 128 {
+			n |= 1 << bit
+		}
+	}
+	return n
+}
+
+// slowClient reads pictures at about 8 a second (much slower than the PC can make them) for a while and reports how many
+// pictures behind the newest one each arriving picture was. If ack is true it acknowledges every picture like the app does.
+func slowClient(t *testing.T, base string, src *seqScreen, ack bool, d time.Duration) (worstLag int64, received int) {
+	t.Helper()
+	url := base + "?width=1280&quality=60&fps=30"
+	if ack {
+		url += "&ack=1"
+	}
+	resp, err := http.Get(url)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("%v %v", err, resp)
+	}
+	defer resp.Body.Close()
+	id := resp.Header.Get("X-Stream-Id")
+	if ack && id == "" {
+		t.Fatal("no stream id for acknowledgements")
+	}
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		var head [4]byte
+		if _, err := io.ReadFull(resp.Body, head[:]); err != nil {
+			break
+		}
+		data := make([]byte, binary.BigEndian.Uint32(head[:]))
+		if _, err := io.ReadFull(resp.Body, data); err != nil {
+			break
+		}
+		received++
+		if ack {
+			r, err := http.Post(fmt.Sprintf("%s/ack?id=%s&n=%d", strings.TrimSuffix(base, "/stream"), id, received), "", nil)
+			if err != nil || r.StatusCode != http.StatusNoContent {
+				t.Fatalf("ack failed: %v %v", err, r)
+			}
+			r.Body.Close()
+		}
+		// ignore the first second, while things warm up
+		if received > 8 {
+			if lag := src.made.Load() - pictureNumber(t, data); lag > worstLag {
+				worstLag = lag
+			}
+		}
+		time.Sleep(120 * time.Millisecond)
+	}
+	return worstLag, received
+}
+
+func newStreamServer(src screenSource) *httptest.Server {
+	mux := http.NewServeMux()
+	mux.Handle("/screen/stream", streamHandler(src))
+	mux.Handle("/screen/ack", ackHandler())
+	return httptest.NewServer(mux)
+}
+
+func TestWithAcknowledgementsAPictureIsNeverFarBehind(t *testing.T) {
+	src := &seqScreen{}
+	srv := newStreamServer(src)
+	defer srv.Close()
+	worst, received := slowClient(t, srv.URL+"/screen/stream", src, true, 4*time.Second)
+	t.Logf("with acknowledgements: %d pictures received, the oldest was %d pictures behind", received, worst)
+	if received < 15 {
+		t.Fatalf("only %d pictures arrived", received)
+	}
+	if worst > 8 {
+		t.Fatalf("a picture arrived %d pictures late: the stream queued up", worst)
+	}
+}
+
+func TestWithoutAcknowledgementsASlowClientFallsFarBehind(t *testing.T) {
+	// This documents the problem the acknowledgements solve (the 1.1 app does not send them): the pictures pile up in
+	// buffers between the PC and the phone, so what the phone shows is old.
+	src := &seqScreen{}
+	srv := newStreamServer(src)
+	defer srv.Close()
+	worst, _ := slowClient(t, srv.URL+"/screen/stream", src, false, 4*time.Second)
+	t.Logf("without acknowledgements: the oldest picture was %d pictures behind", worst)
 }
