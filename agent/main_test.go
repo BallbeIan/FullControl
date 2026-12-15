@@ -36,8 +36,10 @@ func request(t *testing.T, srv *httptest.Server, method, path, token string) (in
 	return resp.StatusCode, string(body)
 }
 
+// newTestServer serves the real handlers with a fake power backend and pretend everything else.
 func newTestServer(p fakePower) *httptest.Server {
-	return httptest.NewServer(newHandler("secret-token-secret-token-secret-token", p, 0))
+	svc := services{pw: p, sh: osShell{}, scr: dryRunScreen{}, in: dryRunInput{}}
+	return httptest.NewServer(newHandler("secret-token-secret-token-secret-token", svc, 0))
 }
 
 const tok = "secret-token-secret-token-secret-token"
@@ -112,7 +114,11 @@ func TestInfoListsCapabilities(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &info); err != nil {
 			t.Fatal(err)
 		}
-		if has := len(info.Capabilities) == 1 && info.Capabilities[0] == "power"; has != supported {
+		has := map[string]bool{}
+		for _, c := range info.Capabilities {
+			has[c] = true
+		}
+		if has["power"] != supported || !has["commands"] || !has["screen"] {
 			t.Fatalf("supported=%v but capabilities=%v", supported, info.Capabilities)
 		}
 		srv.Close()

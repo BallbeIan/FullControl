@@ -38,7 +38,7 @@ var version = "dev"
 func main() {
 	port := flag.Int("port", 8443, "port to listen on")
 	dir := flag.String("config", "", "config folder (default: user config dir/FullControl)")
-	dryRun := flag.Bool("dry-run", false, "log power actions instead of doing them (for testing)")
+	dryRun := flag.Bool("dry-run", false, "pretend: log power actions, commands and input instead of doing them, and serve a test-pattern screen")
 	flag.Parse()
 
 	if *dir == "" {
@@ -61,15 +61,15 @@ func main() {
 		log.Fatal(err)
 	}
 
-	var pw power = osPower{}
+	svc := services{pw: osPower{}, sh: osShell{}, scr: osScreen{}, in: osInput{}}
 	if *dryRun {
-		pw = dryRunPower{}
-		log.Print("dry run: power actions are only logged, nothing is locked, slept, restarted or shut down")
+		svc = services{pw: dryRunPower{}, sh: dryRunShell{}, scr: dryRunScreen{}, in: dryRunInput{}}
+		log.Print("dry run: power actions, commands and mouse/keyboard input are only logged, and the screen is a test pattern")
 	}
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", *port),
-		Handler:           newHandler(token, pw, powerDelay),
+		Handler:           newHandler(token, svc, powerDelay),
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -81,17 +81,14 @@ func main() {
 const powerDelay = 700 * time.Millisecond
 
 // newHandler builds everything the agent serves. Every route needs the token.
-func newHandler(token string, pw power, delay time.Duration) http.Handler {
+func newHandler(token string, svc services, delay time.Duration) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ping", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("/info", func(w http.ResponseWriter, r *http.Request) {
 		host, _ := os.Hostname()
-		capabilities := []string{}
-		if pw.Supported() {
-			capabilities = append(capabilities, "power")
-		}
+		capabilities := svc.capabilities()
 		writeJSON(w, map[string]any{
 			"name":          host,
 			"os":            runtime.GOOS,
@@ -101,7 +98,10 @@ func newHandler(token string, pw power, delay time.Duration) http.Handler {
 			"capabilities":  capabilities,
 		})
 	})
-	mux.Handle("/power/", powerHandler(pw, delay))
+	mux.Handle("/power/", powerHandler(svc.pw, delay))
+	mux.Handle("/run", runHandler(svc.sh))
+	mux.Handle("/screen", screenHandler(svc.scr))
+	mux.Handle("/input", inputHandler(svc.in))
 	return requireToken(token, mux)
 }
 

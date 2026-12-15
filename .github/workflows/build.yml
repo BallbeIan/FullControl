@@ -19,3 +19,18 @@ jobs:
       - name: Lint and build
         run: ./gradlew lint assembleDebug assembleRelease --no-daemon
       # Deliberately no artifact upload: the app is not distributed yet.
+
+  # The agent only runs on Windows, so its tests (real cmd.exe, screen capture, mouse) run on a Windows machine.
+  agent-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test -v ./...
