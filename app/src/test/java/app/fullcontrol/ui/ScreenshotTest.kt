@@ -1,5 +1,9 @@
 package app.fullcontrol.ui
 
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -60,5 +64,25 @@ class ScreenshotTest {
         shot("add-2-confirm")
         v.editAdd { it.copy(stage = AddStage.Token) }
         shot("add-3-token")
+    }
+
+    @Test @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+    fun speedPanel() {
+        val speed = SpeedState().apply {
+            updates = "25/s · 12 KB · 2.4 Mbit/s"; delay = "40 ms (worst 120)"; lastTap = "first change 234 ms, last +2857 ms"
+            connection = "live stream"; acks = "120 ok · 0 failed · 85 ms"; pc = "capture 12 · encode 4 · send 0 · wait 30 ms"
+            network = "80 ms delay · 6.2 Mbit/s (5.9 over 3 MB)"
+            tapChanges.addAll(listOf("+234 ms · 5 KB · captured +190 · transit 44", "+732 ms · 210 KB · captured +640 · transit 92"))
+        }
+        compose.setContent {
+            FullControlTheme(forceDark = true) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF3A5A8C))) {
+                    SpeedPanel(speed, androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
+                }
+            }
+        }
+        shot("speed-panel-compact")
+        compose.onNodeWithText("Details").performClick()
+        shot("speed-panel-details")
     }
 }

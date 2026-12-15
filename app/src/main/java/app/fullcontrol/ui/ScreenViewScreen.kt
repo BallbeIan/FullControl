@@ -1,5 +1,9 @@
 package app.fullcontrol.ui
 
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.clickable
 import app.fullcontrol.net.AgentClient
 import app.fullcontrol.net.FrameAssembler
 import android.os.SystemClock
@@ -123,29 +127,23 @@ fun ScreenViewScreen(vm: MainViewModel, pcId: String) {
 private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: () -> Unit) {
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
-    var stats by remember { mutableStateOf("Waiting for pictures…") }
-    var lagLine by remember { mutableStateOf("Delay after capture: measuring…") }
+    val speed = remember { SpeedState() }
     var lagNow by remember { mutableLongStateOf(0L) }
-    var pcSays by remember { mutableStateOf("PC: no report yet") }
-    var reaction by remember { mutableStateOf("Tap the screen to measure the delay") }
     var version by remember { mutableIntStateOf(0) } // bumped when the shared bitmap was drawn on, so the screen redraws
-    val changesAfterTap = remember { mutableListOf<String>() }
+
     val tapAt = remember { java.util.concurrent.atomic.AtomicLong(0) } // when the last tap was made, until a picture answers it
     val ackInfo = remember { arrayOfNulls<AgentClient.ScreenStream>(1) }
-    var link by remember { mutableStateOf("Testing the connection…") }
     // With the readout open, also time the plain network path: a few tiny requests and one 256 KB download.
     LaunchedEffect(pc.id, showStats) {
         if (!showStats) return@LaunchedEffect
-        link = "Testing the connection…"
-        link = try {
+        speed.network = "Testing…"
+        speed.network = try {
             val r = vm.linkTest(pc)
-            "Network: delay %d ms · download %.1f Mbit/s (%d KB), %.1f Mbit/s over a longer one (%d MB)".format(
-                r.pingMs, r.megabitsPerSecond, r.downloadKilobytes, r.bigMegabitsPerSecond, r.bigKilobytes / 1024,
-            )
+            "%d ms delay · %.1f Mbit/s (%.1f over %d MB)".format(r.pingMs, r.megabitsPerSecond, r.bigMegabitsPerSecond, r.bigKilobytes / 1024)
         } catch (e: CancellationException) {
             throw e
         } catch (e: AgentError) {
-            "Network test failed: ${e.message}"
+            "Test failed: ${e.message}"
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -193,9 +191,10 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                             // Every change in the 4 seconds after a tap, with when it arrived and how big it was.
                             val tapped = tapAt.get()
                             if (tapped != 0L && now - tapped in 20..4000) {
-                                if (changesAfterTap.size >= 10) changesAfterTap.removeAt(1)
-                                changesAfterTap.add("+${arrived - tapped} ms (${bytes.size / 1024} KB, captured +${capturedAt - tapped}, in transit/queue $lag)")
-                                reaction = "After the tap: " + changesAfterTap.joinToString(", ")
+                                if (speed.tapChanges.size >= 8) speed.tapChanges.removeAt(1)
+                                speed.tapChanges.add("+${arrived - tapped} ms · ${bytes.size / 1024} KB · captured +${capturedAt - tapped} · transit $lag")
+                                val first = speed.tapChanges.first().substringBefore(" ms")
+                                speed.lastTap = "first change $first ms, last +${arrived - tapped} ms"
                             }
                         }
                         if (now - since >= 1000) {
@@ -203,16 +202,17 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                             val acks = ackInfo[0]?.acks
                             acks?.agentStats?.let { raw ->
                                 val v = raw.split(';').associate { it.substringBefore('=') to it.substringAfter('=') }
-                                pcSays = "PC per picture: capture ${v["capture"]} ms · encode ${v["encode"]} ms · send ${v["write"]} ms · waited for acknowledgements ${v["wait"]} ms"
+                                speed.pc = "capture ${v["capture"]} · encode ${v["encode"]} · send ${v["write"]} · wait ${v["wait"]} ms"
                             }
-                            stats = "%.1f messages/s (%.1f changed the picture) · %d KB each · %.2f Mbit/s · %s".format(
-                                counted / seconds, updates / seconds, countedBytes / counted / 1024, countedBytes * 8 / seconds / 1_000_000,
-                                if (!picture.live) "one by one (update the agent on the PC)"
-                                else if (ackInfo[0]?.acknowledged != true) "live stream, agent too old for acknowledgements"
-                                else "live stream, acknowledgements ${acks?.ok?.get()} ok / ${acks?.failed?.get()} failed" +
-                                    (acks?.lastError?.let { " ($it)" } ?: "") + ", last took ${acks?.lastMs} ms",
-                            )
-                            lagLine = "Delay after capture (PC → phone, beyond the quickest seen): now $lagNow ms, worst this second $worstLag ms"
+                            speed.updates = "%.0f/s · %d KB · %.1f Mbit/s".format(updates / seconds, countedBytes / counted / 1024, countedBytes * 8 / seconds / 1_000_000)
+                            speed.connection = when {
+                                !picture.live -> "one by one (update the PC)"
+                                ackInfo[0]?.acknowledged != true -> "live, PC too old for acks"
+                                else -> "live stream"
+                            }
+                            speed.acks = if (acks == null) "–" else "${acks.ok.get()} ok · ${acks.failed.get()} failed" +
+                                (acks.lastError?.let { " ($it)" } ?: "") + " · ${acks.lastMs} ms"
+                            speed.delay = "$lagNow ms (worst $worstLag)"
                             worstLag = 0
                             counted = 0
                             updates = 0
@@ -275,8 +275,8 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                             showRing(it)
                             onTapped()
                             tapAt.set(SystemClock.elapsedRealtime())
-                            changesAfterTap.clear()
-                            reaction = "After the tap: nothing yet"
+                            speed.tapChanges.clear()
+                            speed.lastTap = "waiting for a change…"
                             vm.sendInput(pc, click(it, size))
                         },
                         onLongPress = {
@@ -299,9 +299,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                 },
         )
         if (showStats) {
-            Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), shape = CircleShape, color = Color(0xE6303033)) {
-                Text(stats + "\n" + lagLine + "\n" + pcSays + "\n" + reaction + "\n" + link, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 12.sp)
-            }
+            SpeedPanel(speed, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 8.dp))
         }
         problem?.let {
             Surface(Modifier.align(Alignment.TopCenter).padding(top = 8.dp), shape = CircleShape, color = Color(0xE6303033)) {
@@ -375,5 +373,57 @@ fun ToastHost(message: String?, onDone: () -> Unit, modifier: Modifier = Modifie
         Surface(shape = CircleShape, color = Color(0xE6303033)) {
             Text(last[0], Modifier.padding(horizontal = 20.dp, vertical = 12.dp), color = Color.White, fontSize = 15.sp)
         }
+    }
+}
+
+/** What the Speed panel shows. Each field is one short line. */
+internal class SpeedState {
+    var updates by mutableStateOf("waiting…")
+    var delay by mutableStateOf("–")
+    var lastTap by mutableStateOf("tap the screen to measure")
+    var connection by mutableStateOf("connecting…")
+    var acks by mutableStateOf("–")
+    var pc by mutableStateOf("–")
+    var network by mutableStateOf("Testing…")
+    val tapChanges = mutableStateListOf<String>()
+}
+
+/**
+ * Three lines that matter (how many updates, how late they are, how fast your last tap showed), and a Details section for
+ * everything else, closed until asked for.
+ */
+@Composable
+internal fun SpeedPanel(speed: SpeedState, modifier: Modifier = Modifier) {
+    var details by rememberSaveable { mutableStateOf(false) }
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = Color(0xEB1C1C1E)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            SpeedRow("Updates", speed.updates)
+            SpeedRow("Delay", speed.delay)
+            SpeedRow("Last tap", speed.lastTap)
+            if (details) {
+                Spacer(Modifier.height(4.dp))
+                SpeedRow("Connection", speed.connection)
+                SpeedRow("Acknowledgements", speed.acks)
+                SpeedRow("PC per picture", speed.pc)
+                SpeedRow("Network", speed.network)
+                if (speed.tapChanges.isNotEmpty()) {
+                    Text("Changes after the last tap", color = Color(0xFF8E8E93), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                    speed.tapChanges.forEach { Text(it, color = Color.White, fontSize = 11.sp) }
+                }
+            }
+            Text(
+                if (details) "Less" else "Details",
+                color = Hue.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 2.dp).clickable { details = !details },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = Color(0xFF8E8E93), fontSize = 12.sp)
+        Text(value, color = Color.White, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.padding(start = 12.dp))
     }
 }
