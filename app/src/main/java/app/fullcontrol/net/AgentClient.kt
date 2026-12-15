@@ -75,7 +75,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         val reply = call(pc, "GET", "/info")
         if (reply.code != 200) throw AgentError.Other("The PC answered with error ${reply.code}")
         try {
-            val json = JSONObject(reply.body)
+            val json = JSONObject(reply.text)
             val capabilities = json.optJSONArray("capabilities")
             return AgentInfo(
                 name = json.optString("name", pc.host),
@@ -104,30 +104,94 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         }
     }
 
-    private class Reply(val code: Int, val body: String)
+    /** What came back from a command. [timedOut] and [truncated] say the output is incomplete. */
+    data class RunReply(val output: String, val exitCode: Int, val timedOut: Boolean, val truncated: Boolean)
+
+    /** `POST /run`: runs a command on the PC with cmd.exe and returns what it printed. */
+    fun run(pc: Pc, command: String, timeoutSeconds: Int = 30): RunReply {
+        val body = JSONObject().put("command", command).put("timeoutSeconds", timeoutSeconds).toString()
+        // The PC may use the whole timeout, so wait a little longer than that for the answer.
+        val reply = call(pc, "POST", "/run", body, readTimeoutMs = (timeoutSeconds + 5) * 1000)
+        when (reply.code) {
+            200 -> Unit
+            400 -> throw AgentError.Other(reply.text.trim().ifEmpty { "The PC didn't understand that command." })
+            404 -> throw AgentError.Other("This PC's agent doesn't know that. Update the agent on the PC.")
+            501 -> throw AgentError.Other("This PC can't run commands.")
+            else -> throw AgentError.Other("The PC answered with error ${reply.code}")
+        }
+        try {
+            val json = JSONObject(reply.text)
+            return RunReply(
+                output = json.optString("output"),
+                exitCode = json.optInt("exitCode"),
+                timedOut = json.optBoolean("timedOut"),
+                truncated = json.optBoolean("truncated"),
+            )
+        } catch (e: org.json.JSONException) {
+            throw AgentError.Other("The PC sent an unexpected reply")
+        }
+    }
+
+    /** `GET /screen`: one JPEG picture of the PC's screen, at most [width] pixels wide. */
+    fun screen(pc: Pc, width: Int, quality: Int = 60): ByteArray {
+        val reply = call(pc, "GET", "/screen?width=$width&quality=$quality", readTimeoutMs = 10_000)
+        when (reply.code) {
+            200 -> return reply.bytes
+            404 -> throw AgentError.Other("This PC's agent doesn't know that. Update the agent on the PC.")
+            501 -> throw AgentError.Other("This PC can't show its screen.")
+            503 -> throw AgentError.Other(reply.text.trim().ifEmpty { "The PC's screen isn't available right now." })
+            else -> throw AgentError.Other("The PC answered with error ${reply.code}")
+        }
+    }
+
+    /** `POST /input`: one click, scroll, piece of typing or key press, as JSON. */
+    fun input(pc: Pc, event: JSONObject) {
+        val reply = call(pc, "POST", "/input", event.toString())
+        when (reply.code) {
+            200 -> Unit
+            400, 500 -> throw AgentError.Other(reply.text.trim().ifEmpty { "The PC refused that." })
+            404 -> throw AgentError.Other("This PC's agent doesn't know that. Update the agent on the PC.")
+            501 -> throw AgentError.Other("This PC can't be controlled from here.")
+            else -> throw AgentError.Other("The PC answered with error ${reply.code}")
+        }
+    }
+
+    private class Reply(val code: Int, val bytes: ByteArray) {
+        val text: String get() = String(bytes, Charsets.UTF_8)
+    }
+
+    // One TLS setup per pinned fingerprint, so connections can be reused between requests (important for live screen
+    // view, which asks for many pictures a second).
+    private val factories = java.util.concurrent.ConcurrentHashMap<String, javax.net.ssl.SSLSocketFactory>()
+
+    private fun factoryFor(fingerprint: String) = factories.getOrPut(fingerprint.lowercase()) {
+        SSLContext.getInstance("TLS").apply { init(null, arrayOf(PinnedTrust(fingerprint)), null) }.socketFactory
+    }
 
     /** One authenticated, pinned HTTPS request. A 401 becomes [AgentError.Unauthorized]; other codes are returned. */
-    private fun call(pc: Pc, method: String, path: String): Reply {
-        val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(PinnedTrust(pc.fingerprint)), null) }
+    private fun call(pc: Pc, method: String, path: String, body: String? = null, readTimeoutMs: Int = timeoutMs): Reply {
         val connection = URL("https://${hostPart(pc.host)}:${pc.port}$path").openConnection() as HttpsURLConnection
-        connection.sslSocketFactory = context.socketFactory
+        connection.sslSocketFactory = factoryFor(pc.fingerprint)
         // Safe to accept any name: the certificate itself is pinned, which is stricter than a name check.
         connection.hostnameVerifier = HostnameVerifier { _, _ -> true }
         connection.connectTimeout = timeoutMs
-        connection.readTimeout = timeoutMs
+        connection.readTimeout = readTimeoutMs
         connection.requestMethod = method
         connection.setRequestProperty("Authorization", "Bearer ${pc.token}")
+        if (body != null) {
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        }
         try {
             val code = connection.responseCode
             if (code == 401) throw AgentError.Unauthorized()
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            return Reply(code, stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+            return Reply(code, stream?.use { it.readBytes() } ?: ByteArray(0))
         } catch (e: SSLException) {
             throw if (e.hasCause<PinMismatch>()) AgentError.CertMismatch() else AgentError.Unreachable(e)
         } catch (e: IOException) {
             throw AgentError.Unreachable(e)
-        } finally {
-            connection.disconnect()
         }
     }
 

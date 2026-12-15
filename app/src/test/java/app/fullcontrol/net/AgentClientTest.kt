@@ -13,9 +13,8 @@ import java.net.ServerSocket
 import java.nio.file.Files
 
 /**
- * Runs the real agent and talks to it with [AgentClient]. Needs a Linux build of the agent; point FC_AGENT_BIN at it:
- *   (cd agent && go build -o /tmp/fc-agent .) && FC_AGENT_BIN=/tmp/fc-agent ./gradlew testDebugUnitTest
- * Skipped when FC_AGENT_BIN is not set.
+ * Runs the real (Windows) agent in -dry-run mode and talks to it with [AgentClient]. Point FC_AGENT_BIN at the built
+ * .exe; skipped when it is not set (e.g. on Linux). CI runs it on a Windows machine, see build.yml.
  */
 class AgentClientTest {
     private var process: Process? = null
@@ -65,10 +64,10 @@ class AgentClientTest {
     @Test
     fun infoWorksWithTokenAndPinnedFingerprint() {
         val info = client.info(pc())
-        assertEquals("linux", info.os)
+        assertEquals("windows", info.os)
         assertTrue(info.name.isNotBlank())
         assertTrue(info.agentVersion.isNotBlank())
-        assertTrue("power" in info.capabilities)
+        assertTrue(info.capabilities.containsAll(listOf("power", "commands", "screen")))
     }
 
     @Test
@@ -138,6 +137,42 @@ class AgentClientTest {
             fail("expected an error")
         } catch (e: AgentError.Other) {
             assertTrue(e.message!!.contains("doesn't know"))
+        }
+    }
+
+    @Test
+    fun commandsAreSentAndAnswered() {
+        val reply = client.run(pc(), "echo hello")
+        assertEquals(0, reply.exitCode)
+        assertTrue(reply.output, reply.output.contains("[dry run] not run: echo hello"))
+    }
+
+    @Test
+    fun screenIsAJpegOfTheRequestedWidth() {
+        val bytes = client.screen(pc(), 640)
+        assertTrue("too small to be a picture: ${bytes.size} bytes", bytes.size > 1000)
+        assertEquals(0xFF.toByte(), bytes[0])
+        assertEquals(0xD8.toByte(), bytes[1]) // JPEG start marker
+    }
+
+    @Test
+    fun inputIsAcceptedOrRefused() {
+        client.input(pc(), org.json.JSONObject().put("type", "click").put("x", 0.5).put("y", 0.25).put("button", "right"))
+        assertTrue("agent never saw the click", waitForLog("input: click right at 0.50,0.25"))
+        try {
+            client.input(pc(), org.json.JSONObject().put("type", "click").put("x", 2.0).put("y", 0.0))
+            fail("expected a refusal")
+        } catch (e: AgentError.Other) {
+            assertTrue(e.message!!.contains("between 0 and 1"))
+        }
+    }
+
+    @Test
+    fun commandsNeedTheTokenToo() {
+        try {
+            client.run(pc(token = "wrong"), "echo hi")
+            fail("expected Unauthorized")
+        } catch (e: AgentError.Unauthorized) {
         }
     }
 }

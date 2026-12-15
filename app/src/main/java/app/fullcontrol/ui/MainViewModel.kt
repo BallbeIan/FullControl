@@ -13,6 +13,7 @@ import app.fullcontrol.control.AgentPcApi
 import app.fullcontrol.control.DemoPcApi
 import app.fullcontrol.control.Feature
 import app.fullcontrol.control.DemoWorld
+import app.fullcontrol.control.InputEvent
 import app.fullcontrol.control.MediaKey
 import app.fullcontrol.control.MediaState
 import app.fullcontrol.control.PcApi
@@ -28,6 +29,8 @@ import app.fullcontrol.net.AgentInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -166,6 +169,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             if (now is PcStatus.Online) break
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /** One picture of a PC's screen (suspends; runs the request off the main thread). */
+    suspend fun fetchFrame(pc: Pc, width: Int): ByteArray = api(pc).screen(width)
+
+    private val inputLock = Mutex()
+    private var lastInputError: String? = null
+
+    /** Sends a click, scroll, typing or key to the PC. Events go one at a time, in the order they were made. */
+    fun sendInput(pc: Pc, event: InputEvent) {
+        viewModelScope.launch {
+            inputLock.withLock {
+                try {
+                    api(pc).input(event)
+                    lastInputError = null
+                } catch (e: AgentError) {
+                    // Say it once, not for every event of a gesture.
+                    if (e.message != lastInputError) say(e.message ?: "The PC refused that")
+                    lastInputError = e.message
                 }
             }
         }

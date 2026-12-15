@@ -3,6 +3,8 @@ package app.fullcontrol.control
 import app.fullcontrol.data.Pc
 import app.fullcontrol.net.AgentClient
 import app.fullcontrol.net.AgentError
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -25,6 +27,16 @@ data class MediaState(
 
 data class CommandResult(val output: String, val exitCode: Int)
 
+/** One thing done to the PC's screen. Positions are fractions (0 to 1) of the screen, so resolution doesn't matter. */
+sealed interface InputEvent {
+    data class Click(val x: Float, val y: Float, val button: String = "left", val double: Boolean = false) : InputEvent
+
+    /** Positive [dy] scrolls down. */
+    data class Scroll(val dy: Int) : InputEvent
+    data class Text(val text: String) : InputEvent
+    data class Key(val key: String, val modifiers: List<String> = emptyList()) : InputEvent
+}
+
 /** The groups of things a PC can be asked to do. An agent lists the ones it supports in `/info`. */
 enum class Feature(val id: String) { Power("power"), Media("media"), Commands("commands"), Screen("screen") }
 
@@ -41,6 +53,10 @@ interface PcApi {
     suspend fun mediaKey(key: MediaKey): MediaState
     suspend fun setVolume(percent: Int): MediaState
     suspend fun run(command: String): CommandResult
+
+    /** One JPEG picture of the PC's screen, at most [width] pixels wide. */
+    suspend fun screen(width: Int): ByteArray
+    suspend fun input(event: InputEvent)
 }
 
 /** A real PC through its agent. Only what the agent listed in [capabilities] is supported. */
@@ -56,7 +72,35 @@ class AgentPcApi(private val client: AgentClient, private val pc: Pc, private va
     override suspend fun media() = nope()
     override suspend fun mediaKey(key: MediaKey) = nope()
     override suspend fun setVolume(percent: Int) = nope()
-    override suspend fun run(command: String) = nope()
+
+    override suspend fun run(command: String): CommandResult {
+        if (!supports(Feature.Commands)) nope()
+        val reply = withContext(Dispatchers.IO) { client.run(pc, command) }
+        val notes = buildString {
+            if (reply.timedOut) append("\n[stopped: the command ran too long]")
+            if (reply.truncated) append("\n[output cut off]")
+        }
+        // Windows' own tidy-up: cmd leaves a trailing newline on most output.
+        return CommandResult(reply.output.trimEnd() + notes, reply.exitCode)
+    }
+
+    override suspend fun screen(width: Int): ByteArray {
+        if (!supports(Feature.Screen)) nope()
+        return withContext(Dispatchers.IO) { client.screen(pc, width) }
+    }
+
+    override suspend fun input(event: InputEvent) {
+        if (!supports(Feature.Screen)) nope()
+        val json = JSONObject()
+        when (event) {
+            is InputEvent.Click -> json.put("type", "click").put("x", event.x.toDouble()).put("y", event.y.toDouble())
+                .put("button", event.button).put("double", event.double)
+            is InputEvent.Scroll -> json.put("type", "scroll").put("dy", event.dy)
+            is InputEvent.Text -> json.put("type", "text").put("text", event.text)
+            is InputEvent.Key -> json.put("type", "key").put("key", event.key).put("modifiers", JSONArray(event.modifiers))
+        }
+        withContext(Dispatchers.IO) { client.input(pc, json) }
+    }
 }
 
 /** Used when nothing is known about the PC (e.g. it is offline): nothing is supported. */
@@ -68,4 +112,6 @@ object UnsupportedApi : PcApi {
     override suspend fun mediaKey(key: MediaKey) = nope()
     override suspend fun setVolume(percent: Int) = nope()
     override suspend fun run(command: String) = nope()
+    override suspend fun screen(width: Int) = nope()
+    override suspend fun input(event: InputEvent) = nope()
 }

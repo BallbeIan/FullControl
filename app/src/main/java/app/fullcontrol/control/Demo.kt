@@ -51,6 +51,10 @@ class DemoPcApi(private val id: String, private val name: String) : PcApi {
         delay(400)
         return DemoShell.run(command, name)
     }
+
+    // The demo's screen is drawn by the app itself (see ScreenViewScreen), so there is no picture to fetch.
+    override suspend fun screen(width: Int): ByteArray = throw app.fullcontrol.net.AgentError.Other("Demo PCs draw their own screen.")
+    override suspend fun input(event: InputEvent) = delay(50)
 }
 
 /** A tiny fake Windows command prompt, so commands have something to answer with. */
