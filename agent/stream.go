@@ -13,6 +13,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -71,7 +72,18 @@ func streamHandler(src screenSource) http.Handler {
 		defer stop()
 		frames := make(chan []byte, 1)
 		stats := &streamStats{stamp: r.URL.Query().Get("stamp") == "1", start: time.Now()}
-		go produceFrames(ctx, src, first, r.URL.Query().Get("tiles") == "1", width, quality, time.Second/time.Duration(fps), frames, stats, flow)
+		go func() {
+			// However the producer stops (capture kept failing, encoding failed, even a panic), end the stream, so the phone
+			// reconnects at once instead of waiting in silence until its own timeout.
+			defer stop()
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("screen stream: the picture maker crashed: %v\n%s", r, debug.Stack())
+				}
+			}()
+			produceFrames(ctx, src, first, r.URL.Query().Get("tiles") == "1", width, quality, time.Second/time.Duration(fps), frames, stats, flow)
+			log.Print("screen stream: the picture maker stopped, ending the stream")
+		}()
 
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Cache-Control", "no-store")

@@ -20,6 +20,12 @@ object FrameProtocol {
     fun stampMillis(b: ByteArray): Long =
         ((b[4].toLong() and 0xFF) shl 24) or ((b[5].toLong() and 0xFF) shl 16) or ((b[6].toLong() and 0xFF) shl 8) or (b[7].toLong() and 0xFF)
 
+    /** Is this message a whole JPEG (after the stamp, if any)? A whole picture replaces everything before it. */
+    fun isWhole(b: ByteArray): Boolean {
+        val at = if (isStamped(b)) 8 else 0
+        return b.size > at + 1 && b[at] == 0xFF.toByte() && b[at + 1] == 0xD8.toByte()
+    }
+
     fun isTilePacket(b: ByteArray) = b.size >= 10 && b[0] == 'F'.code.toByte() && b[1] == 'C'.code.toByte() && b[2] == 'T'.code.toByte() && b[3] == '1'.code.toByte()
 
     /** Reads a tile packet, or returns null if it is cut short or inconsistent (it is then ignored, never half-applied). */
@@ -76,4 +82,34 @@ class FrameAssembler {
         }
         return true
     }
+}
+
+/**
+ * Messages waiting for the screen to show them. A partial update must never be dropped on its own, but a whole picture makes
+ * everything queued before it pointless, so when one arrives the older messages are discarded. A phone that falls behind
+ * (a burst of big changes) therefore skips straight to the newest picture instead of replaying seconds of old ones.
+ */
+class ScreenQueue(private val maxBytes: Int = 16 * 1024 * 1024) {
+    private val items = ArrayDeque<ByteArray>()
+    private var bytes = 0
+
+    @Synchronized
+    fun push(message: ByteArray) {
+        if (FrameProtocol.isWhole(message)) {
+            items.clear()
+            bytes = 0
+        }
+        items.addLast(message)
+        bytes += message.size
+    }
+
+    @Synchronized
+    fun pop(): ByteArray? = items.removeFirstOrNull()?.also { bytes -= it.size }
+
+    /** Too much is waiting: the reader should pause (the PC is then held back by TCP) until it is shown. */
+    @Synchronized
+    fun isFull() = bytes > maxBytes
+
+    @Synchronized
+    fun size() = items.size
 }

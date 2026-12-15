@@ -1,9 +1,7 @@
 package app.fullcontrol.control
 
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import app.fullcontrol.data.Pc
 import app.fullcontrol.net.AgentClient
@@ -91,23 +89,48 @@ class AgentPcApi(private val client: AgentClient, private val pc: Pc, private va
 
     override fun screenStream(width: Int, onOpened: (app.fullcontrol.net.AgentClient.ScreenStream) -> Unit): Flow<ByteArray> {
         if (!supports(Feature.Screen)) nope()
-        return callbackFlow {
+        return flow {
             val stream = withContext(Dispatchers.IO) { client.openScreenStream(pc, width) }
             onOpened(stream)
-            val reader = launch(Dispatchers.IO) {
+            val queue = app.fullcontrol.net.ScreenQueue()
+            val signal = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+            val ended = java.util.concurrent.atomic.AtomicBoolean(false)
+            val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+            kotlinx.coroutines.coroutineScope {
+                val reader = launch(Dispatchers.IO) {
+                    try {
+                        while (true) {
+                            val message = stream.next() ?: break
+                            while (queue.isFull()) kotlinx.coroutines.delay(5)
+                            queue.push(message)
+                            signal.trySend(Unit)
+                        }
+                    } catch (e: Throwable) {
+                        failure.set(e)
+                    } finally {
+                        ended.set(true)
+                        signal.trySend(Unit)
+                    }
+                }
                 try {
-                    while (true) send(stream.next() ?: break)
-                    close()
-                } catch (e: Throwable) {
-                    close(e)
+                    while (true) {
+                        val finished = ended.get() // read before looking at the queue, so nothing pushed before the end is missed
+                        val message = queue.pop()
+                        if (message != null) {
+                            emit(message)
+                        } else if (finished) {
+                            failure.get()?.let { throw it }
+                            break
+                        } else {
+                            signal.receive()
+                        }
+                    }
+                } finally {
+                    stream.close() // hanging up from here also wakes the reader if it is waiting for a picture
+                    reader.cancel()
                 }
             }
-            awaitClose {
-                stream.close() // hanging up from here also wakes the reader if it is waiting for a picture
-                reader.cancel()
-            }
-        } // Not conflated: a message may be a partial picture, and dropping one would leave that part of the screen stale for good. If the
-        // phone is slow the reader waits (the channel is bounded), and the PC is held back by TCP and the acknowledgements.
+        }
     }
 
     override suspend fun input(event: InputEvent) {

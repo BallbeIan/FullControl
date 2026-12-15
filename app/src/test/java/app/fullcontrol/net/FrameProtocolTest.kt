@@ -68,4 +68,47 @@ class FrameProtocolTest {
         assertFalse(FrameProtocol.isStamped(packet(640, 360)))
         assertFalse(FrameProtocol.isStamped(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3, 4, 5, 6, 7, 8, 9)))
     }
+
+    private val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3, 4, 5, 6, 7, 8, 9)
+
+    @Test
+    fun aWholePictureMakesQueuedMessagesBeforeItObsolete() {
+        val q = ScreenQueue()
+        val tileA = packet(640, 360, Triple(intArrayOf(0, 0, 16, 16), 3, 1))
+        val tileB = packet(640, 360, Triple(intArrayOf(16, 0, 16, 16), 3, 2))
+        q.push(tileA); q.push(jpeg); q.push(tileB)
+        // tileA is older than the whole picture, so it is gone; tileB came after it and must still be applied, in order
+        assertTrue(q.pop().contentEquals(jpeg))
+        assertTrue(q.pop().contentEquals(tileB))
+        assertNull(q.pop())
+    }
+
+    @Test
+    fun partialUpdatesAreNeverDroppedOnTheirOwn() {
+        val q = ScreenQueue()
+        repeat(50) { q.push(packet(640, 360, Triple(intArrayOf(0, 0, 16, 16), 3, it.toByte()))) }
+        assertEquals(50, q.size())
+    }
+
+    @Test
+    fun aStampedWholePictureCountsAsWhole() {
+        val stamped = "FCT2".toByteArray() + byteArrayOf(0, 0, 0, 5) + jpeg
+        val stampedTile = "FCT2".toByteArray() + byteArrayOf(0, 0, 0, 5) + packet(640, 360)
+        assertTrue(FrameProtocol.isWhole(stamped))
+        assertFalse(FrameProtocol.isWhole(stampedTile))
+        val q = ScreenQueue()
+        q.push(stampedTile); q.push(stamped)
+        assertEquals(1, q.size())
+    }
+
+    @Test
+    fun theQueueSaysWhenItIsFull() {
+        val q = ScreenQueue(maxBytes = 150)
+        q.push(packet(640, 360, Triple(intArrayOf(0, 0, 16, 16), 80, 1)))
+        assertFalse(q.isFull())
+        q.push(packet(640, 360, Triple(intArrayOf(0, 0, 16, 16), 80, 1)))
+        assertTrue(q.isFull())
+        q.pop()
+        assertFalse(q.isFull())
+    }
 }
