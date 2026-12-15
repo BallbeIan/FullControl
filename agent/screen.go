@@ -25,7 +25,7 @@ func screenHandler(src screenSource) http.Handler {
 		}
 		width := intParam(r, "width", 1280, 160, 3840)
 		quality := intParam(r, "quality", 60, 10, 95)
-		img, err := src.Capture()
+		img, err := src.Capture(width)
 		if err != nil {
 			http.Error(w, "could not capture the screen: "+err.Error(), http.StatusServiceUnavailable)
 			return
@@ -161,7 +161,7 @@ func drawCursor(img *image.RGBA, x, y int) {
 type dryRunScreen struct{}
 
 func (dryRunScreen) Supported() bool { return true }
-func (dryRunScreen) Capture() (*image.RGBA, error) {
+func (dryRunScreen) Capture(int) (*image.RGBA, error) {
 	const w, h = 1280, 720
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	bar := int(time.Now().UnixMilli()/8) % w

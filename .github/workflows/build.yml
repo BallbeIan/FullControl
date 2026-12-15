@@ -107,6 +107,57 @@ jobs:
           Get-Process fullcontrol-agent | Select-Object Id, SessionId, ProcessName | Format-Table | Out-String | Write-Host
           Get-Content "$dir\agent.log" -ErrorAction SilentlyContinue | Write-Host
 
+          # How fast is it really? Frame rate of the live stream while the screen changes (a background job moves the
+          # mouse, which is drawn into the picture), and how long one input request takes end to end.
+          Add-Type -AssemblyName System.Net.Http
+          $handler = New-Object System.Net.Http.HttpClientHandler
+          $handler.ServerCertificateCustomValidationCallback = [System.Net.Http.HttpClientHandler]::DangerousAcceptAnyServerCertificateValidator
+          $http = New-Object System.Net.Http.HttpClient($handler)
+          $http.Timeout = [TimeSpan]::FromSeconds(30)
+          $http.DefaultRequestHeaders.Add('Authorization', "Bearer $token")
+          $latencies = @()
+          foreach ($i in 1..30) {
+            $body = New-Object System.Net.Http.StringContent('{"type":"move","x":0.5,"y":0.5}', [Text.Encoding]::UTF8, 'application/json')
+            $t = [Diagnostics.Stopwatch]::StartNew()
+            $r = $http.PostAsync('https://localhost:18443/input', $body).Result
+            $t.Stop()
+            if ($r.StatusCode -ne 'OK') { Fail "input request answered $($r.StatusCode)"; break }
+            $latencies += $t.Elapsed.TotalMilliseconds
+          }
+          $sorted = $latencies | Sort-Object
+          Write-Host ("input latency through the service: median {0:N0} ms, slowest {1:N0} ms (first request includes the TLS handshake)" -f $sorted[[int]($sorted.Count / 2)], $sorted[-1])
+          if ($sorted[[int]($sorted.Count / 2)] -gt 250) { Fail 'a mouse move takes more than 250 ms' }
+
+          $mover = Start-Job -ScriptBlock {
+            Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);' -Name W -Namespace N
+            foreach ($i in 1..600) { [N.W]::SetCursorPos(100 + ($i * 7) % 600, 200 + ($i * 3) % 300) | Out-Null; Start-Sleep -Milliseconds 15 }
+          }
+          $resp = $http.GetAsync('https://localhost:18443/screen/stream?width=1280&quality=60&fps=30', [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).Result
+          if ($resp.StatusCode -ne 'OK') { Fail "stream answered $($resp.StatusCode)" }
+          else {
+            $s = $resp.Content.ReadAsStreamAsync().Result
+            function ReadExactly($stream, $count) {
+              $buffer = New-Object byte[] $count; $got = 0
+              while ($got -lt $count) { $n = $stream.Read($buffer, $got, $count - $got); if ($n -le 0) { return $null }; $got += $n }
+              return $buffer
+            }
+            $frames = 0; $bytes = 0; $clock = [Diagnostics.Stopwatch]::StartNew()
+            while ($clock.Elapsed.TotalSeconds -lt 6) {
+              $head = ReadExactly $s 4
+              if (-not $head) { break }
+              $len = ([int]$head[0] -shl 24) + ([int]$head[1] -shl 16) + ([int]$head[2] -shl 8) + [int]$head[3]
+              if ($null -eq (ReadExactly $s $len)) { break }
+              $frames++; $bytes += $len
+            }
+            $seconds = $clock.Elapsed.TotalSeconds
+            Write-Host ("live stream: {0} pictures in {1:N1} s = {2:N1} a second, {3:N0} KB each" -f $frames, $seconds, ($frames / $seconds), ($bytes / [Math]::Max($frames, 1) / 1024))
+            if ($frames / $seconds -lt 6) { Fail "the live stream gave only $([Math]::Round($frames / $seconds, 1)) pictures a second" }
+            $s.Dispose()
+          }
+          Stop-Job $mover -ErrorAction SilentlyContinue; Remove-Job $mover -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
+          Get-Content "$dir\agent.log" -ErrorAction SilentlyContinue | Select-String 'screen stream ended' | Select-Object -Last 3 | ForEach-Object { Write-Host $_ }
+
           Agent 'install -port 18443'   # installing again over a running service must work
           if (-not (WaitForPort 18443)) { Fail 'nothing is listening after reinstall' }
           Agent 'uninstall'

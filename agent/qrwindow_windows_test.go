@@ -33,7 +33,7 @@ func TestPairingWindowOpensAndCloses(t *testing.T) {
 	}
 	time.Sleep(700 * time.Millisecond) // let it paint
 	if path := os.Getenv("FC_QR_SHOT"); path != "" {
-		img, err := osScreen{}.Capture()
+		img, err := osScreen{}.Capture(1280)
 		if err != nil {
 			t.Fatal(err)
 		}

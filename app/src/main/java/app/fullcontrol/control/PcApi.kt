@@ -1,5 +1,10 @@
 package app.fullcontrol.control
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.launch
 import app.fullcontrol.data.Pc
 import app.fullcontrol.net.AgentClient
 import app.fullcontrol.net.AgentError
@@ -56,6 +61,12 @@ interface PcApi {
 
     /** One JPEG picture of the PC's screen, at most [width] pixels wide. */
     suspend fun screen(width: Int): ByteArray
+
+    /**
+     * A live stream of JPEG pictures of the PC's screen. Collecting it opens the connection and cancelling hangs up.
+     * Fails with [app.fullcontrol.net.AgentError.StreamUnsupported] on an agent that is too old; then use [screen] repeatedly.
+     */
+    fun screenStream(width: Int): Flow<ByteArray>
     suspend fun input(event: InputEvent)
 }
 
@@ -89,6 +100,25 @@ class AgentPcApi(private val client: AgentClient, private val pc: Pc, private va
         return withContext(Dispatchers.IO) { client.screen(pc, width) }
     }
 
+    override fun screenStream(width: Int): Flow<ByteArray> {
+        if (!supports(Feature.Screen)) nope()
+        return callbackFlow {
+            val stream = withContext(Dispatchers.IO) { client.openScreenStream(pc, width) }
+            val reader = launch(Dispatchers.IO) {
+                try {
+                    while (true) send(stream.next() ?: break)
+                    close()
+                } catch (e: Throwable) {
+                    close(e)
+                }
+            }
+            awaitClose {
+                stream.close() // hanging up from here also wakes the reader if it is waiting for a picture
+                reader.cancel()
+            }
+        }.conflate() // a picture that has not been shown by the time the next arrives is not worth showing
+    }
+
     override suspend fun input(event: InputEvent) {
         if (!supports(Feature.Screen)) nope()
         val json = JSONObject()
@@ -113,5 +143,6 @@ object UnsupportedApi : PcApi {
     override suspend fun setVolume(percent: Int) = nope()
     override suspend fun run(command: String) = nope()
     override suspend fun screen(width: Int) = nope()
+    override fun screenStream(width: Int): Flow<ByteArray> = nope()
     override suspend fun input(event: InputEvent) = nope()
 }

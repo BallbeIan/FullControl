@@ -11,7 +11,7 @@ requests carrying a secret the service generates at start and keeps in a folder 
 
 ```
 cd agent
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=1.0" -o dist/fullcontrol-agent.exe .
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=1.1" -o dist/fullcontrol-agent.exe .
 ```
 
 ## Installer (what users get)
@@ -67,8 +67,14 @@ uses to switch controls on or off.
 - `POST /run` with `{"command":"...","timeoutSeconds":30}` runs the command with `cmd.exe /C` in the user's home folder and
   returns `{"output","exitCode","timedOut","truncated"}`. Output (stdout and stderr together, UTF-8) is cut at 256 KB; the
   timeout is at most 300 s. A timed-out command's own child processes are not killed.
-- `GET /screen?width=1280&quality=60` returns a JPEG of the primary monitor (GDI), scaled down to `width`, with the mouse
-  pointer drawn in. Sees nothing of the lock screen or UAC prompts.
+- `GET /screen?width=1280&quality=60` returns one JPEG of the primary monitor, scaled down to `width` (never up), with the
+  mouse pointer drawn in. Seen from the sign-in/lock screen too when the service's helper runs as SYSTEM.
+- `GET /screen/stream?width=1280&quality=60&fps=30` is the live view: one connection, pictures one after another, each a
+  4-byte big-endian length then that many bytes of JPEG. The PC keeps capturing while the last picture is sent and drops
+  pictures the phone is too slow for, so what arrives is the newest; a picture identical to the last is not resent (except one
+  every 2 seconds as a keep-alive). The scaling is a multi-core integer box filter (`scale.go`), about 9 ms for a 4K screen. At
+  the end of a stream the log (`agent.log`) shows pictures a second and the capture and encode time per picture. Older apps
+  (1.0) ask for `/screen` one picture at a time; app 1.1 falls back to that for agents without `/screen/stream`.
 - `POST /input` takes one event as JSON: `{"type":"click","x":0.5,"y":0.5,"button":"left","double":false}` (x, y are
   fractions of the screen), `move`, `{"type":"scroll","dy":3}` (positive scrolls down), `{"type":"text","text":"hello"}`,
   `{"type":"key","key":"c","modifiers":["ctrl"]}` (named keys: enter, esc, backspace, tab, delete, space, arrows, home,

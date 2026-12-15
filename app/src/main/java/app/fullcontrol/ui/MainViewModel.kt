@@ -1,5 +1,8 @@
 package app.fullcontrol.ui
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -164,8 +167,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** One picture of a PC's screen (suspends; runs the request off the main thread). */
-    suspend fun fetchFrame(pc: Pc, width: Int): ByteArray = api(pc).screen(width)
+    /**
+     * The PC's screen as a stream of JPEG pictures: the live stream if the agent has it, otherwise (an older agent)
+     * one picture after another, about ten a second. Ends if the connection drops; the caller reconnects.
+     */
+    fun screenFrames(pc: Pc, width: Int): Flow<ByteArray> = flow {
+        try {
+            emitAll(api(pc).screenStream(width))
+        } catch (e: AgentError.StreamUnsupported) {
+            while (true) {
+                val started = System.nanoTime()
+                emit(api(pc).screen(width))
+                delay((100 - (System.nanoTime() - started) / 1_000_000).coerceAtLeast(10))
+            }
+        }
+    }
 
     private val inputLock = Mutex()
     private var lastInputError: String? = null

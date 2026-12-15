@@ -187,6 +187,12 @@ func doInput(e inputEvent) error {
 
 	case "text":
 		for _, r := range e.Text {
+			if r == '\b' { // a backspace, so the phone can type live and correct what it typed
+				if err := tap(keyCodes["backspace"]); err != nil {
+					return err
+				}
+				continue
+			}
 			if r == '\n' || r == '\r' {
 				if r == '\n' {
 					if err := tap(keyCodes["enter"]); err != nil {

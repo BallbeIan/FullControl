@@ -1,7 +1,11 @@
 package app.fullcontrol.ui
 
 import android.graphics.BitmapFactory
-import android.os.SystemClock
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.PaddingValues
@@ -85,51 +89,50 @@ fun ScreenViewScreen(vm: MainViewModel, pcId: String) {
         LaunchedEffect(Unit) { vm.back() }
         return
     }
+    // Tapping the screen moves the PC's text cursor somewhere else, so what was typed so far no longer matches the box.
+    var taps by remember { mutableIntStateOf(0) }
 
+    // The picture takes all the room that is left, so the typing box and the keys always stay visible above the keyboard.
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
         BackButton(pc.name) { vm.back() }
-        Text(
-            "Screen of ${pc.name}", Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            style = androidx.compose.material3.MaterialTheme.typography.titleLarge, color = Color.White,
-        )
-        LiveScreen(vm, pc)
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            LiveScreen(vm, pc, onTapped = { taps++ })
+        }
         KeyBar(
+            resetTyping = taps,
             onKey = { key, modifiers -> vm.sendInput(pc, InputEvent.Key(key, modifiers)) },
             onText = { text -> vm.sendInput(pc, InputEvent.Text(text)) },
         )
     }
 }
 
+/** Shows the PC's screen live while the app is in front, and reconnects by itself if the connection drops. */
 @Composable
-private fun Hint(text: String) =
-    Text(text, Modifier.padding(horizontal = 20.dp), color = Color(0xFF8E8E93), fontSize = 13.sp)
-
-/** Fetches one picture after another while the screen is showing (and the app is in front). */
-@Composable
-private fun LiveScreen(vm: MainViewModel, pc: Pc) {
+private fun LiveScreen(vm: MainViewModel, pc: Pc, onTapped: () -> Unit) {
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Ask for about as many pixels as the phone's screen is wide: more would only cost time.
+    val width = (LocalConfiguration.current.screenWidthDp * LocalDensity.current.density).toInt().coerceIn(640, 1280)
 
-    LaunchedEffect(pc.id) {
+    LaunchedEffect(pc.id, width) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                val started = SystemClock.elapsedRealtime()
                 try {
-                    val bytes = vm.fetchFrame(pc, FRAME_WIDTH)
-                    val bitmap = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
-                    if (bitmap != null) {
-                        frame = bitmap.asImageBitmap()
-                        problem = null
+                    vm.screenFrames(pc, width).collect { bytes ->
+                        val bitmap = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                        if (bitmap != null) {
+                            frame = bitmap.asImageBitmap()
+                            problem = null
+                        }
                     }
+                    delay(500) // the PC ended the stream: connect again
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: AgentError) {
                     problem = e.message ?: "Lost the picture"
                     delay(1000)
                 }
-                // At most about 10 pictures a second, so the PC and the network aren't flooded.
-                delay((MIN_FRAME_MS - (SystemClock.elapsedRealtime() - started)).coerceAtLeast(10))
             }
         }
     }
@@ -141,71 +144,108 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc) {
         }
         return
     }
+
+    // A ring at the fingertip right away, so a tap feels instant even before the PC's screen has changed.
+    val ring = remember { Animatable(1f) }
+    var ringAt by remember { mutableStateOf(Offset.Zero) }
+    val scope = rememberCoroutineScope()
+    fun showRing(at: Offset) {
+        ringAt = at
+        scope.launch {
+            ring.snapTo(0f)
+            ring.animateTo(1f, tween(350))
+        }
+    }
     val step = with(LocalDensity.current) { 36.dp.toPx() }
-    Image(
-        picture, contentDescription = "The PC's screen", contentScale = ContentScale.FillBounds,
-        modifier = Modifier.fillMaxWidth().padding(12.dp).aspectRatio(picture.width.toFloat() / picture.height)
-            .clip(RoundedCornerShape(10.dp))
-            .pointerInput(pc.id) {
-                detectTapGestures(
-                    onTap = { vm.sendInput(pc, click(it, size)) },
-                    onDoubleTap = { vm.sendInput(pc, click(it, size, double = true)) },
-                    onLongPress = { vm.sendInput(pc, click(it, size, button = "right")) },
-                )
-            }
-            .pointerInput(pc.id) {
-                var carried = 0f
-                detectVerticalDragGestures(onDragStart = { carried = 0f }) { _, dragAmount ->
-                    carried += dragAmount
-                    while (abs(carried) >= step) {
-                        // Dragging the finger up pulls the page up, which is scrolling down.
-                        vm.sendInput(pc, InputEvent.Scroll(if (carried < 0) 1 else -1))
-                        carried -= if (carried < 0) -step else step
+    Box {
+        Image(
+            picture, contentDescription = "The PC's screen", contentScale = ContentScale.FillBounds,
+            modifier = Modifier.padding(horizontal = 8.dp).aspectRatio(picture.width.toFloat() / picture.height)
+                .clip(RoundedCornerShape(8.dp))
+                .drawWithContent {
+                    drawContent()
+                    if (ring.value < 1f) {
+                        drawCircle(
+                            Color.White.copy(alpha = 0.8f * (1f - ring.value)),
+                            radius = 8.dp.toPx() + 28.dp.toPx() * ring.value, center = ringAt, style = Stroke(3.dp.toPx()),
+                        )
                     }
                 }
-            },
-    )
-    Hint(problem ?: "Tap to click, double tap, hold for right click, drag to scroll.")
+                .pointerInput(pc.id) {
+                    // No onDoubleTap on purpose: having one makes Compose wait about 300 ms after every tap to see if a
+                    // second one follows. Two quick taps are two clicks, which Windows itself treats as a double click.
+                    detectTapGestures(
+                        onTap = {
+                            showRing(it)
+                            onTapped()
+                            vm.sendInput(pc, click(it, size))
+                        },
+                        onLongPress = {
+                            showRing(it)
+                            onTapped()
+                            vm.sendInput(pc, click(it, size, button = "right"))
+                        },
+                    )
+                }
+                .pointerInput(pc.id) {
+                    var carried = 0f
+                    detectVerticalDragGestures(onDragStart = { carried = 0f }) { _, dragAmount ->
+                        carried += dragAmount
+                        while (abs(carried) >= step) {
+                            // Dragging the finger up pulls the page up, which is scrolling down.
+                            vm.sendInput(pc, InputEvent.Scroll(if (carried < 0) 1 else -1))
+                            carried -= if (carried < 0) -step else step
+                        }
+                    }
+                },
+        )
+        problem?.let {
+            Surface(Modifier.align(Alignment.TopCenter).padding(top = 8.dp), shape = CircleShape, color = Color(0xE6303033)) {
+                Text(it, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 13.sp)
+            }
+        }
+    }
 }
-
-private const val FRAME_WIDTH = 1280
-private const val MIN_FRAME_MS = 100L
 
 private fun click(at: Offset, size: IntSize, button: String = "left", double: Boolean = false) =
     InputEvent.Click(
         (at.x / size.width).coerceIn(0f, 1f), (at.y / size.height).coerceIn(0f, 1f), button, double,
     )
 
-/** Special keys, shortcuts and a box for typing text on the PC. */
+/** Keys and shortcuts in one scrolling row, and a box whose text goes to the PC as it is typed. */
 @Composable
-private fun KeyBar(onKey: (String, List<String>) -> Unit, onText: (String) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
-    val rows = listOf(
-        listOf("Esc" to ("esc" to emptyList<String>()), "Tab" to ("tab" to emptyList()), "Win" to ("win" to emptyList()),
-            "Backspace" to ("backspace" to emptyList()), "Enter" to ("enter" to emptyList())),
-        listOf("←" to ("left" to emptyList<String>()), "↑" to ("up" to emptyList()), "↓" to ("down" to emptyList()), "→" to ("right" to emptyList()),
-            "Del" to ("delete" to emptyList())),
-        listOf("Ctrl+C" to ("c" to listOf("ctrl")), "Ctrl+V" to ("v" to listOf("ctrl")), "Ctrl+A" to ("a" to listOf("ctrl")),
-            "Alt+Tab" to ("tab" to listOf("alt")), "Alt+F4" to ("f4" to listOf("alt"))),
+private fun KeyBar(resetTyping: Int, onKey: (String, List<String>) -> Unit, onText: (String) -> Unit) {
+    // What the PC has been sent so far: every change to the box is sent as it happens (just the difference).
+    var typed by remember { mutableStateOf("") }
+    LaunchedEffect(resetTyping) { typed = "" }
+    val keys = listOf(
+        "Esc" to ("esc" to emptyList<String>()), "Tab" to ("tab" to emptyList()), "Win" to ("win" to emptyList()),
+        "Backspace" to ("backspace" to emptyList()), "Enter" to ("enter" to emptyList()), "Del" to ("delete" to emptyList()),
+        "←" to ("left" to emptyList()), "↑" to ("up" to emptyList()), "↓" to ("down" to emptyList()), "→" to ("right" to emptyList()),
+        "Ctrl+C" to ("c" to listOf("ctrl")), "Ctrl+V" to ("v" to listOf("ctrl")), "Ctrl+A" to ("a" to listOf("ctrl")),
+        "Alt+Tab" to ("tab" to listOf("alt")), "Alt+F4" to ("f4" to listOf("alt")),
     )
-    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { (label, press) ->
-                    OutlinedButton(
-                        { onKey(press.first, press.second) }, Modifier.weight(1f).height(38.dp),
-                        contentPadding = PaddingValues(0.dp),
-                    ) { Text(label, fontSize = 12.sp, maxLines = 1) }
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            keys.forEach { (label, press) ->
+                OutlinedButton({ onKey(press.first, press.second) }, Modifier.height(36.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
+                    Text(label, fontSize = 12.sp, maxLines = 1)
                 }
             }
         }
         Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFF1C1C1E)) {
             Field(
-                text, { text = it }, "Type on the PC",
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                typed,
+                { now ->
+                    val change = typingDiff(typed, now)
+                    if (change.isNotEmpty()) onText(change)
+                    typed = now
+                },
+                "Type here: it appears on the PC",
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onSend = {
-                    if (text.isNotEmpty()) onText(text)
-                    text = ""
+                    onText("\n")
+                    typed = ""
                 }),
             )
         }

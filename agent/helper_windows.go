@@ -51,6 +51,7 @@ func runHelper(args []string) {
 func helperHandler(secret string, svc services) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/screen", screenHandler(svc.scr))
+	mux.Handle("/screen/stream", streamHandler(svc.scr))
 	mux.Handle("/input", inputHandler(svc.in))
 	mux.HandleFunc("/lock", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

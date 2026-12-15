@@ -91,6 +91,39 @@ class AgentClientTest {
     }
 
     @Test
+    fun theLiveScreenStreamDeliversManyPictures() {
+        val stream = client.openScreenStream(pc(), width = 640)
+        try {
+            val started = System.nanoTime()
+            var count = 0
+            while (System.nanoTime() - started < 2_000_000_000L) {
+                val jpeg = stream.next() ?: break
+                assertTrue("not a JPEG", jpeg.size > 100 && jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte())
+                count++
+            }
+            // one picture per request manages a handful a second; the stream should be several times better
+            assertTrue("only $count pictures in 2 seconds", count >= 12)
+        } finally {
+            stream.close()
+        }
+    }
+
+    @Test
+    fun theStreamNeedsTheToken() {
+        try {
+            client.openScreenStream(pc(token = "wrong"), width = 640)
+            fail("expected Unauthorized")
+        } catch (e: AgentError.Unauthorized) {
+            // expected
+        }
+    }
+
+    @Test
+    fun typingWithBackspacesIsAccepted() {
+        client.input(pc(), org.json.JSONObject().put("type", "text").put("text", "hello\b\bp"))
+    }
+
+    @Test
     fun fingerprintMatchesWhatTheAgentPrinted() {
         assertEquals(fingerprint, client.fingerprintOf("localhost", port))
     }

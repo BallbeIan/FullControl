@@ -205,6 +205,6 @@ func (p servicePower) Do(action string) error {
 // tells /info that the PC supports it (the helper may take a moment to appear after boot, or sign-in).
 type helperPresence struct{}
 
-func (helperPresence) Supported() bool               { return true }
-func (helperPresence) Capture() (*image.RGBA, error) { return nil, errNoDesktop }
-func (helperPresence) Do(e inputEvent) error         { return errNoDesktop }
+func (helperPresence) Supported() bool                  { return true }
+func (helperPresence) Capture(int) (*image.RGBA, error) { return nil, errNoDesktop }
+func (helperPresence) Do(e inputEvent) error            { return errNoDesktop }

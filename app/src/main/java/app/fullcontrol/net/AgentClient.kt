@@ -39,6 +39,9 @@ sealed class AgentError(message: String, cause: Throwable? = null) : Exception(m
     /** The certificate is not the one that was confirmed when the PC was added. */
     class CertMismatch : AgentError("The PC's certificate has changed")
 
+    /** The agent is an older version without the live screen stream (the app then asks for one picture at a time). */
+    class StreamUnsupported : AgentError("This PC's agent has no live stream")
+
     class Other(message: String) : AgentError(message)
 }
 
@@ -144,6 +147,52 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         }
     }
 
+    /**
+     * `GET /screen/stream`: a live connection that delivers one JPEG picture after another (each preceded by its length), as
+     * fast as the PC can make them and the network can carry them. Much smoother than asking for pictures one by one, because
+     * there is no round trip per picture. Throws [AgentError.StreamUnsupported] if the agent is too old to have it.
+     * Close the returned stream to hang up (it can be closed from any thread, which also wakes a read that is waiting).
+     */
+    fun openScreenStream(pc: Pc, width: Int, quality: Int = 60): ScreenStream {
+        // An unchanged screen is sent again only every 2 seconds, so a quiet 8 seconds means the connection is dead.
+        val connection = open(pc, "GET", "/screen/stream?width=$width&quality=$quality&fps=30", readTimeoutMs = 8_000)
+        try {
+            when (val code = connection.responseCode) {
+                200 -> return ScreenStream(connection, java.io.DataInputStream(connection.inputStream.buffered(64 * 1024)))
+                401 -> throw AgentError.Unauthorized()
+                404 -> throw AgentError.StreamUnsupported()
+                501 -> throw AgentError.Other("This PC can't show its screen.")
+                503 -> throw AgentError.Other((connection.errorStream?.use { String(it.readBytes()) } ?: "").trim().ifEmpty { "The PC's screen isn't available right now." })
+                else -> throw AgentError.Other("The PC answered with error $code")
+            }
+        } catch (e: SSLException) {
+            connection.disconnect()
+            throw if (e.hasCause<PinMismatch>()) AgentError.CertMismatch() else AgentError.Unreachable(e)
+        } catch (e: IOException) {
+            connection.disconnect()
+            throw AgentError.Unreachable(e)
+        } catch (e: AgentError) {
+            connection.disconnect()
+            throw e
+        }
+    }
+
+    /** An open screen stream, see [openScreenStream]. */
+    class ScreenStream internal constructor(private val connection: HttpsURLConnection, private val input: java.io.DataInputStream) : java.io.Closeable {
+        /** The next picture (JPEG bytes), or null if the PC ended the stream. */
+        fun next(): ByteArray? {
+            try {
+                val length = try { input.readInt() } catch (e: java.io.EOFException) { return null }
+                if (length !in 1..MAX_FRAME_BYTES) throw AgentError.Other("The PC sent a broken picture")
+                return ByteArray(length).also { input.readFully(it) }
+            } catch (e: IOException) {
+                throw AgentError.Unreachable(e)
+            }
+        }
+
+        override fun close() = connection.disconnect()
+    }
+
     /** `POST /input`: one click, scroll, piece of typing or key press, as JSON. */
     fun input(pc: Pc, event: JSONObject) {
         val reply = call(pc, "POST", "/input", event.toString())
@@ -169,7 +218,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
     }
 
     /** One authenticated, pinned HTTPS request. A 401 becomes [AgentError.Unauthorized]; other codes are returned. */
-    private fun call(pc: Pc, method: String, path: String, body: String? = null, readTimeoutMs: Int = timeoutMs): Reply {
+    private fun open(pc: Pc, method: String, path: String, readTimeoutMs: Int): HttpsURLConnection {
         val connection = URL("https://${hostPart(pc.host)}:${pc.port}$path").openConnection() as HttpsURLConnection
         connection.sslSocketFactory = factoryFor(pc.fingerprint)
         // Safe to accept any name: the certificate itself is pinned, which is stricter than a name check.
@@ -178,6 +227,11 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         connection.readTimeout = readTimeoutMs
         connection.requestMethod = method
         connection.setRequestProperty("Authorization", "Bearer ${pc.token}")
+        return connection
+    }
+
+    private fun call(pc: Pc, method: String, path: String, body: String? = null, readTimeoutMs: Int = timeoutMs): Reply {
+        val connection = open(pc, method, path, readTimeoutMs)
         if (body != null) {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
@@ -233,3 +287,5 @@ class AgentClient(private val timeoutMs: Int = 4000) {
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     }
 }
+
+private const val MAX_FRAME_BYTES = 16 * 1024 * 1024

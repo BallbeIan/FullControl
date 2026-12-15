@@ -207,7 +207,12 @@ func newHandler(token string, svc services, delay time.Duration) http.Handler {
 	if input == nil {
 		input = inputHandler(svc.in)
 	}
+	stream := svc.screenRoute // in service mode the desktop helper answers (the same proxy serves every screen path)
+	if stream == nil {
+		stream = streamHandler(svc.scr)
+	}
 	mux.Handle("/screen", screen)
+	mux.Handle("/screen/stream", stream)
 	mux.Handle("/input", input)
 	return requireToken(token, mux)
 }

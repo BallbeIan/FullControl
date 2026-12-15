@@ -23,8 +23,9 @@ type shell interface {
 
 type screenSource interface {
 	Supported() bool
-	// Capture returns the whole primary screen at full size, with its origin at (0,0).
-	Capture() (*image.RGBA, error)
+	// Capture returns the whole primary screen, scaled down to at most width pixels wide (never scaled up), with its
+	// origin at (0,0). Doing the scaling here lets a source do it cheaply, without ever holding a 4K picture in Go.
+	Capture(width int) (*image.RGBA, error)
 }
 
 // inputEvent is one thing the phone does to the PC: click, move, scroll, type text or press a key.

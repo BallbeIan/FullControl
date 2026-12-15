@@ -9,7 +9,7 @@ import (
 // says there is none, e.g. on a locked screen.
 
 func TestRealScreenCapture(t *testing.T) {
-	img, err := osScreen{}.Capture()
+	img, err := osScreen{}.Capture(1280)
 	if err != nil {
 		t.Skipf("no screen available here: %v", err)
 	}

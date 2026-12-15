@@ -56,22 +56,24 @@ type osScreen struct{}
 
 func (osScreen) Supported() bool { return true }
 
-func (osScreen) Capture() (*image.RGBA, error) {
+func (osScreen) Capture(width int) (*image.RGBA, error) {
 	var img *image.RGBA
 	var capErr error
-	if err := withInputDesktop(func() { img, capErr = capture() }); err != nil {
+	if err := withInputDesktop(func() { img, capErr = capture(width) }); err != nil {
 		return nil, err
 	}
 	return img, capErr
 }
 
-func capture() (*image.RGBA, error) {
+// capture copies the primary monitor, then shrinks it to at most `width` pixels wide while converting it to RGBA, see
+// boxScaleBGRA. The copy itself is GDI's: one BitBlt into a bitmap, one GetDIBits out of it.
+func capture(width int) (*image.RGBA, error) {
 	w, _, _ := procGetSystemMetrics.Call(smCxScreen)
 	h, _, _ := procGetSystemMetrics.Call(smCyScreen)
 	if w == 0 || h == 0 {
 		return nil, errors.New("no screen found")
 	}
-	width, height := int(w), int(h)
+	srcW, srcH := int(w), int(h)
 
 	screenDC, _, _ := procGetDC.Call(0)
 	if screenDC == 0 {
@@ -97,22 +99,22 @@ func capture() (*image.RGBA, error) {
 		return nil, errors.New("copying the screen failed (is the PC locked?)")
 	}
 
-	header := bitmapInfoHeader{Size: uint32(unsafe.Sizeof(bitmapInfoHeader{})), Width: int32(width), Height: -int32(height), Planes: 1, BitCount: 32}
-	pixels := make([]byte, width*height*4)
-	lines, _, _ := procGetDIBits.Call(memDC, bitmap, 0, uintptr(height), uintptr(unsafe.Pointer(&pixels[0])), uintptr(unsafe.Pointer(&header)), 0)
+	header := bitmapInfoHeader{Size: uint32(unsafe.Sizeof(bitmapInfoHeader{})), Width: int32(srcW), Height: -int32(srcH), Planes: 1, BitCount: 32}
+	pixels := make([]byte, srcW*srcH*4)
+	lines, _, _ := procGetDIBits.Call(memDC, bitmap, 0, uintptr(srcH), uintptr(unsafe.Pointer(&pixels[0])), uintptr(unsafe.Pointer(&header)), 0)
 	if lines == 0 {
 		return nil, errors.New("reading the screen pixels failed")
 	}
 
-	// Windows gives BGRA with no alpha; the picture wants RGBA.
-	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	for i := 0; i < len(pixels); i += 4 {
-		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = pixels[i+2], pixels[i+1], pixels[i], 255
+	dstW, dstH := srcW, srcH
+	if width > 0 && width < srcW {
+		dstW, dstH = width, max(srcH*width/srcW, 1)
 	}
+	img := boxScaleBGRA(pixels, srcW, srcH, dstW, dstH)
 
 	var p point
 	if r, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&p))); r != 0 {
-		drawCursor(img, int(p.X), int(p.Y))
+		drawCursor(img, int(p.X)*dstW/srcW, int(p.Y)*dstH/srcH)
 	}
 	return img, nil
 }
