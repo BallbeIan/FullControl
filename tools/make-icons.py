@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Draws the FullControl icon (a monitor with a cursor on indigo) and writes every copy of it:
-docs/images/icon.png, agent/winres/ (Windows program and installer), and the Android adaptive icon.
+docs/images/icon.png, agent/winres/ (Windows program and installer), the Android adaptive icon, and the iOS app icon.
 Run from the repo root: python3 tools/make-icons.py. Plain Python, no libraries."""
 import struct, zlib
 
@@ -57,6 +57,34 @@ def png(n, ss=3):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', n, n, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(bytes(raw), 9)) + chunk(b'IEND', b'')
 
 
+def png_ios(n, ss=2):
+    """A full-bleed square with no transparency, which is what iOS wants for an app icon (iOS rounds the corners itself)."""
+    raw = bytearray()
+    for j in range(n):
+        raw.append(0)
+        for i in range(n):
+            acc = [0, 0, 0]
+            for sy in range(ss):
+                for sx in range(ss):
+                    x, y = (i + (sx + .5) / ss) / n, (j + (sy + .5) / ss) / n
+                    if monitor(x, y):
+                        if rrect(x, y, .24, .26, .76, .60, .025):
+                            c = (255, 255, 255) if inpoly(x, y, CURSOR) else (0x2E, 0x2C, 0x8A)
+                        else:
+                            c = (255, 255, 255)
+                    else:
+                        top, bot = (0x6B, 0x69, 0xE8), (0x4B, 0x49, 0xC9)
+                        c = tuple(int(top[k] * (1 - y) + bot[k] * y) for k in range(3))
+                    for k in range(3):
+                        acc[k] += c[k]
+            raw += bytes(a // (ss * ss) for a in acc)
+
+    def chunk(t, d):
+        c = struct.pack('>I', len(d)) + t + d
+        return c + struct.pack('>I', zlib.crc32(t + d))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', n, n, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(bytes(raw), 9)) + chunk(b'IEND', b'')
+
+
 def ico(sizes):
     images = [png(n) for n in sizes]
     head = struct.pack('<HHH', 0, 1, len(sizes))
@@ -89,4 +117,7 @@ if __name__ == '__main__':
     open('agent/winres/icon.ico', 'wb').write(ico([16, 32, 48, 256]))  # for the installer
     for n in (256, 48, 32, 16):  # for the program itself (go-winres reads PNGs)
         open(f'agent/winres/icon{n}.png', 'wb').write(png(n))
+    import os
+    os.makedirs('ios/FullControl/Assets.xcassets/AppIcon.appiconset', exist_ok=True)
+    open('ios/FullControl/Assets.xcassets/AppIcon.appiconset/icon-1024.png', 'wb').write(png_ios(1024))  # iOS app icon
     open('app/src/main/res/drawable/ic_launcher_foreground.xml', 'w').write(android_foreground())

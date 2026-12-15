@@ -246,3 +246,36 @@ jobs:
             --notes-file notes.md --generate-notes \
             "dist/$APP-$VERSION.apk" "dist/$APP-$VERSION.apk.sha256" \
             "dist/$APP-agent-Setup-$VERSION.exe" "dist/$APP-agent-Setup-$VERSION.exe.sha256"
+
+  # The iPad/iPhone app, added to the release once it exists. A separate job so that a problem here never holds back the
+  # Android and Windows files. Not signed (no Apple Developer account): install it with a sideloading tool such as AltStore
+  # or Sideloadly, which sign it with your own Apple ID.
+  ios:
+    needs: release
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      TAG: ${{ github.ref_name }}
+      APP: FullControl
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the unsigned app
+        run: |
+          version=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts 2>/dev/null || sed -nE 's/.*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          code=$(sed -nE 's/.*versionCode = ([0-9]+).*/\1/p' app/build.gradle.kts)
+          brew install xcodegen
+          cd ios
+          sed -i '' -E "s/MARKETING_VERSION: \"[^\"]*\"/MARKETING_VERSION: \"${version%%-*}\"/; s/CURRENT_PROJECT_VERSION: \"[^\"]*\"/CURRENT_PROJECT_VERSION: \"$code\"/" project.yml
+          xcodegen generate
+          xcodebuild build -project FullControl.xcodeproj -scheme FullControl -configuration Release -sdk iphoneos \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/FullControl.app Payload/
+          mkdir -p ../dist
+          zip -qry "../dist/$APP-$version-unsigned.ipa" Payload
+          cd ../dist && shasum -a 256 "$APP-$version-unsigned.ipa" > "$APP-$version-unsigned.ipa.sha256" && cat "$APP-$version-unsigned.ipa.sha256"
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "dist/$APP-$VERSION-unsigned.ipa" "dist/$APP-$VERSION-unsigned.ipa.sha256" --clobber

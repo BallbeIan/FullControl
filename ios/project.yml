@@ -1,0 +1,58 @@
+# The iPad/iPhone app. The Xcode project is generated from this file (https://github.com/yonaskolb/XcodeGen):
+#   brew install xcodegen && cd ios && xcodegen generate && open FullControl.xcodeproj
+name: FullControl
+options:
+  bundleIdPrefix: app.fullcontrol
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.15"        # the release workflow replaces this with the tag's version
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"    # iPhone and iPad
+targets:
+  FullControl:
+    type: application
+    platform: iOS
+    sources:
+      - path: FullControl
+        excludes: ["Info.plist"]
+    info:
+      path: FullControl/Info.plist
+      properties:
+        CFBundleDisplayName: FullControl
+        UILaunchScreen: {}
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSCameraUsageDescription: "FullControl uses the camera only to scan the QR code that adds a PC. Pictures are not saved or sent anywhere."
+        NSLocalNetworkUsageDescription: "FullControl connects to the PCs you add on your local network."
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.fullcontrol.ios
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+  FullControlTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [FullControlTests]
+    dependencies:
+      - target: FullControl
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.fullcontrol.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  FullControl:
+    build:
+      targets:
+        FullControl: all
+        FullControlTests: [test]
+    test:
+      targets: [FullControlTests]
