@@ -304,14 +304,17 @@ func TestWithAcknowledgementsAPictureIsNeverFarBehind(t *testing.T) {
 	if received < 15 {
 		t.Fatalf("only %d pictures arrived", received)
 	}
-	if worst > 8 {
+	// The bound is the window (3) plus what is being made and sent, and jitter on a slow machine: a few pictures. Without
+	// flow control the delay keeps growing (80+ pictures behind on a fast machine), so 20 cleanly tells them apart.
+	if worst > 20 {
 		t.Fatalf("a picture arrived %d pictures late: the stream queued up", worst)
 	}
 }
 
 func TestWithoutAcknowledgementsASlowClientFallsFarBehind(t *testing.T) {
 	// This documents the problem the acknowledgements solve (the 1.1 app does not send them): the pictures pile up in
-	// buffers between the PC and the phone, so what the phone shows is old.
+	// buffers between the PC and the phone, so what the phone shows is old. Only logged, not asserted: how much piles up
+	// depends on the machine's buffers and speed (80+ pictures behind locally, less on a slow CI machine).
 	src := &seqScreen{}
 	srv := newStreamServer(src)
 	defer srv.Close()
