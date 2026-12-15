@@ -1,4 +1,4 @@
-package app.fullcontroll
+package app.fullcontrol
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -10,7 +10,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme { Text("FullControll") }
+            MaterialTheme { Text("FullControl") }
         }
     }
 }

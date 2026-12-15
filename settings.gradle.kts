@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "FullControll"
+rootProject.name = "FullControl"
 include(":app")

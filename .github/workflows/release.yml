@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 30
     env:
       TAG: ${{ github.ref_name }}
-      APP: FullControll
+      APP: FullControl
     steps:
       - uses: actions/checkout@v6
 
@@ -101,9 +101,9 @@ jobs:
           ## Install
 
           1. Download **\`$APP-$VERSION.apk\`** below on your Android phone (Android 8.0 or newer) and open it.
-          2. Install the FullControll agent on your Windows PC and pair it with the app.
+          2. Install the FullControl agent on your Windows PC and pair it with the app.
 
-          Full steps are in the README. This APK is signed with FullControll's own key: if a Google Play version is available, uninstall this one before installing it.
+          Full steps are in the README. This APK is signed with FullControl's own key: if a Google Play version is available, uninstall this one before installing it.
 
           SHA-256 of \`$APP-$VERSION.apk\`:
 
