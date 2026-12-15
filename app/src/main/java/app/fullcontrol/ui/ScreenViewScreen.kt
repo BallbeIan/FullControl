@@ -123,11 +123,8 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
     var problem by remember { mutableStateOf<String?>(null) }
     var stats by remember { mutableStateOf("Waiting for pictures…") }
     var reaction by remember { mutableStateOf("Tap the screen to measure the delay") }
-    val shownBitmap = remember { arrayOfNulls<android.graphics.Bitmap>(1) }
     var version by remember { mutableIntStateOf(0) } // bumped when the shared bitmap was drawn on, so the screen redraws
-    val lastChangeAt = remember { java.util.concurrent.atomic.AtomicLong(0) }
-    val settleTapAt = remember { java.util.concurrent.atomic.AtomicLong(0) }
-    var firstMs by remember { mutableStateOf<Long?>(null) }
+    val changesAfterTap = remember { mutableListOf<String>() }
     val tapAt = remember { java.util.concurrent.atomic.AtomicLong(0) } // when the last tap was made, until a picture answers it
     val ackInfo = remember { arrayOfNulls<AgentClient.ScreenStream>(1) }
     var link by remember { mutableStateOf("Testing the connection…") }
@@ -144,17 +141,6 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
             throw e
         } catch (e: AgentError) {
             "Network test failed: ${e.message}"
-        }
-    }
-    // After a tap: the first picture that changed, and when the screen stopped changing (nothing new for 350 ms).
-    LaunchedEffect(pc.id) {
-        while (true) {
-            delay(100)
-            val tapped = settleTapAt.get()
-            val changed = lastChangeAt.get()
-            if (tapped != 0L && changed > tapped && SystemClock.elapsedRealtime() - changed > 350 && settleTapAt.compareAndSet(tapped, 0)) {
-                reaction = "Last tap: first change after ${firstMs ?: "?"} ms · settled after ${changed - tapped} ms"
-            }
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -177,22 +163,19 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                         val bytes = picture.bytes
                         counted++
                         countedBytes += bytes.size
-                        val changed = withContext(Dispatchers.Default) { assembler.apply(bytes) }
+                        val shot = withContext(Dispatchers.Default) { if (assembler.apply(bytes)) assembler.snapshot() else null }
                         val now = SystemClock.elapsedRealtime()
-                        if (changed) {
+                        if (shot != null) {
                             updates++
-                            val shared = assembler.bitmap
-                            if (shared !== shownBitmap[0]) { // a whole new picture arrives as a new bitmap object
-                                shownBitmap[0] = shared
-                                frame = shared?.asImageBitmap()
-                            }
+                            frame = shot.asImageBitmap()
                             version++
                             problem = null
-                            lastChangeAt.set(now)
+                            // Every change in the 4 seconds after a tap, with when it arrived and how big it was.
                             val tapped = tapAt.get()
-                            if (tapped != 0L && now - tapped > 20 && tapAt.compareAndSet(tapped, 0)) {
-                                firstMs = now - tapped
-                                reaction = "Last tap: first change after ${now - tapped} ms · waiting for it to settle…"
+                            if (tapped != 0L && now - tapped in 20..4000) {
+                                if (changesAfterTap.size >= 10) changesAfterTap.removeAt(1)
+                                changesAfterTap.add("+${now - tapped} ms (${bytes.size / 1024} KB)")
+                                reaction = "After the tap: " + changesAfterTap.joinToString(", ")
                             }
                         }
                         if (now - since >= 1000) {
@@ -266,8 +249,8 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                             showRing(it)
                             onTapped()
                             tapAt.set(SystemClock.elapsedRealtime())
-                            settleTapAt.set(tapAt.get())
-                            firstMs = null
+                            changesAfterTap.clear()
+                            reaction = "After the tap: nothing yet"
                             vm.sendInput(pc, click(it, size))
                         },
                         onLongPress = {

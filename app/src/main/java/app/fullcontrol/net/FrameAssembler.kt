@@ -41,13 +41,16 @@ object FrameProtocol {
 
 /**
  * Keeps the picture of the PC's screen up to date from the stream's messages. Not thread-safe: use from one coroutine.
- * The picture is one bitmap that partial updates are drawn onto, so nothing is copied per message; whoever shows [bitmap]
- * must redraw when [apply] says it changed.
+ * The picture is one bitmap that partial updates are drawn onto. What is shown must be a [snapshot]: a bitmap changed in
+ * place is not reliably redrawn by Android's graphics layer.
  */
 class FrameAssembler {
     /** The current picture. A whole new picture replaces this object; partial updates change it in place. */
     var bitmap: Bitmap? = null
         private set
+
+    /** A copy of the current picture, safe to hand to the screen. Call it from the same coroutine as [apply]. */
+    fun snapshot(): Bitmap? = bitmap?.copy(Bitmap.Config.ARGB_8888, false)
 
     /** Applies one message. Returns true if the picture changed (false for a heartbeat or an unusable message). */
     fun apply(message: ByteArray): Boolean {
