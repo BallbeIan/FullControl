@@ -59,4 +59,13 @@ class FrameProtocolTest {
         lying[10 + 8] = 0x7F // a length far beyond the data
         assertNull(FrameProtocol.parse(lying))
     }
+
+    @Test
+    fun readsTheCaptureTimeStamp() {
+        val stamped = "FCT2".toByteArray() + byteArrayOf(0, 0, 0x01, 0x2C) + packet(640, 360)
+        assertTrue(FrameProtocol.isStamped(stamped))
+        assertEquals(300L, FrameProtocol.stampMillis(stamped))
+        assertFalse(FrameProtocol.isStamped(packet(640, 360)))
+        assertFalse(FrameProtocol.isStamped(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3, 4, 5, 6, 7, 8, 9)))
+    }
 }

@@ -14,6 +14,12 @@ object FrameProtocol {
     class Tile(val x: Int, val y: Int, val width: Int, val height: Int, val offset: Int, val length: Int)
     class Packet(val width: Int, val height: Int, val tiles: List<Tile>)
 
+    /** A stamped message starts "FCT2" + u32 milliseconds (the PC's clock since the stream began, at capture). */
+    fun isStamped(b: ByteArray) = b.size > 8 && b[0] == 'F'.code.toByte() && b[1] == 'C'.code.toByte() && b[2] == 'T'.code.toByte() && b[3] == '2'.code.toByte()
+
+    fun stampMillis(b: ByteArray): Long =
+        ((b[4].toLong() and 0xFF) shl 24) or ((b[5].toLong() and 0xFF) shl 16) or ((b[6].toLong() and 0xFF) shl 8) or (b[7].toLong() and 0xFF)
+
     fun isTilePacket(b: ByteArray) = b.size >= 10 && b[0] == 'F'.code.toByte() && b[1] == 'C'.code.toByte() && b[2] == 'T'.code.toByte() && b[3] == '1'.code.toByte()
 
     /** Reads a tile packet, or returns null if it is cut short or inconsistent (it is then ignored, never half-applied). */

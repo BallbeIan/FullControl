@@ -6,6 +6,8 @@ import android.os.SystemClock
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import app.fullcontrol.net.FrameProtocol
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -122,6 +124,8 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var stats by remember { mutableStateOf("Waiting for pictures…") }
+    var lagLine by remember { mutableStateOf("Delay after capture: measuring…") }
+    var lagNow by remember { mutableLongStateOf(0L) }
     var pcSays by remember { mutableStateOf("PC: no report yet") }
     var reaction by remember { mutableStateOf("Tap the screen to measure the delay") }
     var version by remember { mutableIntStateOf(0) } // bumped when the shared bitmap was drawn on, so the screen redraws
@@ -160,8 +164,23 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                     var countedBytes = 0L
                     var since = SystemClock.elapsedRealtime()
                     val assembler = FrameAssembler() // new per connection: the first message is always a whole picture
+                    val opened = SystemClock.elapsedRealtime()
+                    var baseline = Long.MAX_VALUE // the smallest arrival-minus-capture seen: the clocks differ, but growth above it is delay
+                    var worstLag = 0L
                     vm.screenFrames(pc, width) { ackInfo[0] = it }.collect { picture ->
-                        val bytes = picture.bytes
+                        val arrived = SystemClock.elapsedRealtime()
+                        var bytes = picture.bytes
+                        var lag = 0L
+                        var capturedAt = arrived
+                        if (FrameProtocol.isStamped(bytes)) {
+                            val raw = (arrived - opened) - FrameProtocol.stampMillis(bytes)
+                            baseline = minOf(baseline, raw)
+                            lag = raw - baseline
+                            capturedAt = opened + FrameProtocol.stampMillis(bytes) + baseline
+                            bytes = bytes.copyOfRange(8, bytes.size)
+                            worstLag = maxOf(worstLag, lag)
+                            lagNow = lag
+                        }
                         counted++
                         countedBytes += bytes.size
                         val shot = withContext(Dispatchers.Default) { if (assembler.apply(bytes)) assembler.snapshot() else null }
@@ -175,7 +194,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                             val tapped = tapAt.get()
                             if (tapped != 0L && now - tapped in 20..4000) {
                                 if (changesAfterTap.size >= 10) changesAfterTap.removeAt(1)
-                                changesAfterTap.add("+${now - tapped} ms (${bytes.size / 1024} KB)")
+                                changesAfterTap.add("+${arrived - tapped} ms (${bytes.size / 1024} KB, captured +${capturedAt - tapped}, in transit/queue $lag)")
                                 reaction = "After the tap: " + changesAfterTap.joinToString(", ")
                             }
                         }
@@ -193,6 +212,8 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                                 else "live stream, acknowledgements ${acks?.ok?.get()} ok / ${acks?.failed?.get()} failed" +
                                     (acks?.lastError?.let { " ($it)" } ?: "") + ", last took ${acks?.lastMs} ms",
                             )
+                            lagLine = "Delay after capture (PC → phone, beyond the quickest seen): now $lagNow ms, worst this second $worstLag ms"
+                            worstLag = 0
                             counted = 0
                             updates = 0
                             countedBytes = 0
@@ -279,7 +300,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
         )
         if (showStats) {
             Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), shape = CircleShape, color = Color(0xE6303033)) {
-                Text(stats + "\n" + pcSays + "\n" + reaction + "\n" + link, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 12.sp)
+                Text(stats + "\n" + lagLine + "\n" + pcSays + "\n" + reaction + "\n" + link, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 12.sp)
             }
         }
         problem?.let {

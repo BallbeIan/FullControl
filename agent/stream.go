@@ -70,7 +70,7 @@ func streamHandler(src screenSource) http.Handler {
 		ctx, stop := context.WithCancel(r.Context())
 		defer stop()
 		frames := make(chan []byte, 1)
-		stats := &streamStats{}
+		stats := &streamStats{stamp: r.URL.Query().Get("stamp") == "1", start: time.Now()}
 		go produceFrames(ctx, src, first, r.URL.Query().Get("tiles") == "1", width, quality, time.Second/time.Duration(fps), frames, stats, flow)
 
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -129,6 +129,12 @@ func streamHandler(src screenSource) http.Handler {
 
 // streamStats remembers how long capturing and encoding take, for the log: that is what decides how smooth the view is.
 type streamStats struct {
+	// stamp (stamp=1): every message is prefixed "FCT2" + u32 milliseconds since the stream began, taken when the picture was
+	// captured. The phone compares that with when the message arrived (the clocks never need to agree: only changes in the
+	// difference matter) to tell a slow PC from a slow network from a slow phone.
+	stamp bool
+	start time.Time
+
 	frames          int
 	capture, encode time.Duration
 	writes          int
@@ -238,6 +244,9 @@ func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, til
 				return
 			}
 			data = packet
+		}
+		if stats.stamp {
+			data = withStamp(data, began.Sub(stats.start))
 		}
 		stats.encode += time.Since(encodeStart)
 		if flow != nil {
@@ -507,4 +516,12 @@ func wholeJPEG(buf *bytes.Buffer, img *image.RGBA, quality int) ([]byte, error) 
 		return nil, err
 	}
 	return append([]byte(nil), buf.Bytes()...), nil
+}
+
+// withStamp puts the capture time in front of a message (see streamStats.stamp).
+func withStamp(message []byte, sinceStart time.Duration) []byte {
+	out := make([]byte, 8, 8+len(message))
+	copy(out, "FCT2")
+	binary.BigEndian.PutUint32(out[4:], uint32(max(sinceStart.Milliseconds(), 0)))
+	return append(out, message...)
 }

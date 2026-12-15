@@ -191,3 +191,34 @@ func (f *fixedScreen) Capture(int) (*image.RGBA, error) {
 	copy(c.Pix, f.img.Pix)
 	return c, nil
 }
+
+func TestStampedMessagesCarryTheCaptureTime(t *testing.T) {
+	src := newMovingSquare(640)
+	srv := newStreamServer(src, 0)
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/screen/stream?width=640&fps=30&tiles=1&stamp=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var canvas *image.RGBA
+	last := -1
+	for i := 0; i < 8; i++ {
+		var head [4]byte
+		io.ReadFull(resp.Body, head[:])
+		msg := make([]byte, binary.BigEndian.Uint32(head[:]))
+		io.ReadFull(resp.Body, msg)
+		if string(msg[:4]) != "FCT2" {
+			t.Fatalf("message %d is not stamped: %q", i, msg[:4])
+		}
+		ms := int(binary.BigEndian.Uint32(msg[4:]))
+		if ms < last {
+			t.Fatalf("capture times go backwards: %d after %d", ms, last)
+		}
+		last = ms
+		canvas = applyMessage(t, canvas, msg[8:])
+	}
+	if last <= 0 || last > 5000 {
+		t.Fatalf("the stamps look wrong: last %d ms", last)
+	}
+}

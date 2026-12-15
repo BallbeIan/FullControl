@@ -98,7 +98,8 @@ class AgentClientTest {
             var count = 0
             var tilePackets = 0
             while (System.nanoTime() - started < 2_000_000_000L) {
-                val message = stream.next() ?: break
+                val received = stream.next() ?: break
+                val message = if (FrameProtocol.isStamped(received)) received.copyOfRange(8, received.size) else received
                 if (count == 0) {
                     assertTrue("the first message must be a whole JPEG", message.size > 100 && message[0] == 0xFF.toByte() && message[1] == 0xD8.toByte())
                 } else if (FrameProtocol.isTilePacket(message)) {
