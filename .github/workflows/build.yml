@@ -34,10 +34,10 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
-          name=$(xcrun simctl list devices available | grep -E '^\s+iPad' | head -1 | sed -E 's/^\s+//; s/ \([0-9A-F-]{36}\).*//')
-          echo "Simulator: $name"
+          id=$(xcrun simctl list devices available | grep -E ' iPad ' | head -1 | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}')
+          echo "Simulator: $id"
           xcodebuild test -project FullControl.xcodeproj -scheme FullControl \
-            -destination "platform=iOS Simulator,name=$name" CODE_SIGNING_ALLOWED=NO > xcodebuild.log 2>&1 || true
+            -destination "platform=iOS Simulator,id=$id" CODE_SIGNING_ALLOWED=NO > xcodebuild.log 2>&1 || true
           grep -E "error:|Test Suite 'All tests'|Executed [0-9]+ tests|\*\* (TEST|BUILD) (SUCCEEDED|FAILED)" xcodebuild.log | head -60
           grep -q "\*\* TEST SUCCEEDED \*\*" xcodebuild.log
       - name: Keep the log if it failed
