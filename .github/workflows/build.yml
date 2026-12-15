@@ -105,6 +105,7 @@ jobs:
           Start-Sleep -Seconds 2
           if (Get-Process fullcontrol-agent -ErrorAction SilentlyContinue) { Fail 'agent still running after uninstall' }
           if ($failures.Count -gt 0) { Write-Host "`n$($failures.Count) problem(s):"; $failures | ForEach-Object { Write-Host " - $_" }; exit 1 }
+          exit 0
 
   # The phone app's networking code against the real Windows agent (dry-run mode, so nothing is actually shut down).
   app-agent-e2e:
