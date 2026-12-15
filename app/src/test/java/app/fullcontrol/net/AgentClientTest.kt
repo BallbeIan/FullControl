@@ -27,6 +27,8 @@ class AgentClientTest {
     @Before
     fun startAgent() {
         val bin = System.getenv("FC_AGENT_BIN")
+        // On CI a missing agent is a failure, not a quiet skip.
+        if (System.getenv("CI") != null) org.junit.Assert.assertNotNull("FC_AGENT_BIN must be set on CI", bin)
         assumeNotNull(bin)
         port = ServerSocket(0).use { it.localPort }
         val config = Files.createTempDirectory("fc-agent").toFile()
