@@ -225,9 +225,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * The PC's screen as a stream of JPEG pictures: the live stream if the agent has it, otherwise (an older agent)
      * one picture after another, about ten a second. Ends if the connection drops; the caller reconnects.
      */
-    fun screenFrames(pc: Pc, width: Int): Flow<ScreenFrame> = flow {
+    fun screenFrames(pc: Pc, width: Int, onOpened: (AgentClient.ScreenStream) -> Unit = {}): Flow<ScreenFrame> = flow {
         try {
-            emitAll(api(pc).screenStream(width).map { ScreenFrame(it, live = true) })
+            emitAll(api(pc).screenStream(width, onOpened).map { ScreenFrame(it, live = true) })
         } catch (e: AgentError.StreamUnsupported) {
             while (true) {
                 val started = System.nanoTime()

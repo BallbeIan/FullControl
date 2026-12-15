@@ -161,7 +161,8 @@ class AgentClient(private val timeoutMs: Int = 4000) {
                 200 -> {
                     // An agent that knows about acknowledgements names the stream; an older one doesn't, and then none are sent.
                     val id = connection.getHeaderField("X-Stream-Id")
-                    return ScreenStream(connection, java.io.DataInputStream(connection.inputStream.buffered(64 * 1024)), id?.let { acknowledger(pc, it) })
+                    val ackStats = AckStats()
+                    return ScreenStream(connection, java.io.DataInputStream(connection.inputStream.buffered(64 * 1024)), id?.let { acknowledger(pc, it, ackStats) }, ackStats, id != null)
                 }
                 401 -> throw AgentError.Unauthorized()
                 404 -> throw AgentError.StreamUnsupported()
@@ -186,6 +187,9 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         private val connection: HttpsURLConnection,
         private val input: java.io.DataInputStream,
         private val acknowledge: ((Long) -> Unit)?,
+        val acks: AckStats = AckStats(),
+        /** Does the agent take acknowledgements (agent 1.2 and newer)? */
+        val acknowledged: Boolean = false,
     ) : java.io.Closeable {
         private var received = 0L
 
@@ -239,7 +243,15 @@ class AgentClient(private val timeoutMs: Int = 4000) {
      * Sends "I have received n pictures" for a stream, on its own thread so reading never waits for it. If acknowledgements
      * are produced faster than they can be sent, only the newest one is sent (they are cumulative).
      */
-    private fun acknowledger(pc: Pc, id: String): (Long) -> Unit {
+    /** How the acknowledgements of one stream went, for the Speed readout. */
+    class AckStats {
+        val ok = java.util.concurrent.atomic.AtomicLong()
+        val failed = java.util.concurrent.atomic.AtomicLong()
+        @Volatile var lastError: String? = null
+        @Volatile var lastMs = 0L
+    }
+
+    private fun acknowledger(pc: Pc, id: String, stats: AckStats): (Long) -> Unit {
         val latest = java.util.concurrent.atomic.AtomicLong()
         val sentUpTo = java.util.concurrent.atomic.AtomicLong()
         val busy = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -249,11 +261,19 @@ class AgentClient(private val timeoutMs: Int = 4000) {
                     while (true) {
                         val n = latest.get()
                         if (n <= sentUpTo.get()) break
-                        call(pc, "POST", "/screen/ack?id=$id&n=$n")
+                        val started = System.nanoTime()
+                        val reply = call(pc, "POST", "/screen/ack?id=$id&n=$n")
+                        stats.lastMs = (System.nanoTime() - started) / 1_000_000
+                        if (reply.code == 204) stats.ok.incrementAndGet() else {
+                            stats.failed.incrementAndGet()
+                            stats.lastError = "answer ${reply.code}"
+                        }
                         sentUpTo.set(n)
                     }
                 } catch (e: Exception) {
                     // a lost acknowledgement is harmless: the next one covers it, and the PC stops waiting after 2 seconds
+                    stats.failed.incrementAndGet()
+                    stats.lastError = e.message ?: e.javaClass.simpleName
                     sentUpTo.set(latest.get())
                 } finally {
                     busy.set(false)

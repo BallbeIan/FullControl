@@ -132,7 +132,7 @@ jobs:
             Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);' -Name W -Namespace N
             foreach ($i in 1..600) { [N.W]::SetCursorPos(100 + ($i * 7) % 600, 200 + ($i * 3) % 300) | Out-Null; Start-Sleep -Milliseconds 15 }
           }
-          $resp = $http.GetAsync('https://localhost:18443/screen/stream?width=1280&quality=60&fps=30&tiles=1', [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).Result
+          $resp = $http.GetAsync('https://localhost:18443/screen/stream?width=1280&quality=60&fps=30&tiles=1&ack=1', [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).Result
           if ($resp.StatusCode -ne 'OK') { Fail "stream answered $($resp.StatusCode)" }
           else {
             $s = $resp.Content.ReadAsStreamAsync().Result
@@ -141,6 +141,9 @@ jobs:
               while ($got -lt $count) { $n = $stream.Read($buffer, $got, $count - $got); if ($n -le 0) { return $null }; $got += $n }
               return $buffer
             }
+            $streamId = ($resp.Headers.GetValues('X-Stream-Id') | Select-Object -First 1)
+            if (-not $streamId) { Fail 'the stream did not name itself, so acknowledgements are impossible' }
+            $ackFailures = 0
             $frames = 0; $bytes = 0; $clock = [Diagnostics.Stopwatch]::StartNew()
             while ($clock.Elapsed.TotalSeconds -lt 6) {
               $head = ReadExactly $s 4
@@ -148,9 +151,14 @@ jobs:
               $len = ([int]$head[0] -shl 24) + ([int]$head[1] -shl 16) + ([int]$head[2] -shl 8) + [int]$head[3]
               if ($null -eq (ReadExactly $s $len)) { break }
               $frames++; $bytes += $len
+              # acknowledge through the service, like the phone does: the answer must be 204 for the stream to keep its pace
+              $ack = $http.PostAsync("https://localhost:18443/screen/ack?id=$streamId&n=$frames", $null).Result
+              if ($ack.StatusCode -ne 'NoContent') { $ackFailures++ }
             }
             $seconds = $clock.Elapsed.TotalSeconds
             Write-Host ("live stream: {0} pictures in {1:N1} s = {2:N1} a second, {3:N0} KB each" -f $frames, $seconds, ($frames / $seconds), ($bytes / [Math]::Max($frames, 1) / 1024))
+            Write-Host "acknowledgements refused: $ackFailures of $frames"
+            if ($ackFailures -gt 0) { Fail "$ackFailures acknowledgements were refused by the service" }
             if ($frames / $seconds -lt 6) { Fail "the live stream gave only $([Math]::Round($frames / $seconds, 1)) pictures a second" }
             $s.Dispose()
           }

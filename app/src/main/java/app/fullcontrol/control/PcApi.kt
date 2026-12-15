@@ -66,7 +66,7 @@ interface PcApi {
      * A live stream of JPEG pictures of the PC's screen. Collecting it opens the connection and cancelling hangs up.
      * Fails with [app.fullcontrol.net.AgentError.StreamUnsupported] on an agent that is too old; then use [screen] repeatedly.
      */
-    fun screenStream(width: Int): Flow<ByteArray>
+    fun screenStream(width: Int, onOpened: (app.fullcontrol.net.AgentClient.ScreenStream) -> Unit = {}): Flow<ByteArray>
 
     /** Times the network between the phone and the PC, see [app.fullcontrol.net.AgentClient.linkTest]. */
     suspend fun linkTest(): app.fullcontrol.net.AgentClient.LinkTest
@@ -105,10 +105,11 @@ class AgentPcApi(private val client: AgentClient, private val pc: Pc, private va
 
     override suspend fun linkTest() = withContext(Dispatchers.IO) { client.linkTest(pc) }
 
-    override fun screenStream(width: Int): Flow<ByteArray> {
+    override fun screenStream(width: Int, onOpened: (app.fullcontrol.net.AgentClient.ScreenStream) -> Unit): Flow<ByteArray> {
         if (!supports(Feature.Screen)) nope()
         return callbackFlow {
             val stream = withContext(Dispatchers.IO) { client.openScreenStream(pc, width) }
+            onOpened(stream)
             val reader = launch(Dispatchers.IO) {
                 try {
                     while (true) send(stream.next() ?: break)
@@ -121,7 +122,8 @@ class AgentPcApi(private val client: AgentClient, private val pc: Pc, private va
                 stream.close() // hanging up from here also wakes the reader if it is waiting for a picture
                 reader.cancel()
             }
-        }.conflate() // a picture that has not been shown by the time the next arrives is not worth showing
+        } // Not conflated: a message may be a partial picture, and dropping one would leave that part of the screen stale for good. If the
+        // phone is slow the reader waits (the channel is bounded), and the PC is held back by TCP and the acknowledgements.
     }
 
     override suspend fun input(event: InputEvent) {
@@ -148,7 +150,7 @@ object UnsupportedApi : PcApi {
     override suspend fun setVolume(percent: Int) = nope()
     override suspend fun run(command: String) = nope()
     override suspend fun screen(width: Int) = nope()
-    override fun screenStream(width: Int): Flow<ByteArray> = nope()
+    override fun screenStream(width: Int, onOpened: (app.fullcontrol.net.AgentClient.ScreenStream) -> Unit): Flow<ByteArray> = nope()
     override suspend fun linkTest() = nope()
     override suspend fun input(event: InputEvent) = nope()
 }

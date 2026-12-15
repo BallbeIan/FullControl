@@ -1,5 +1,6 @@
 package app.fullcontrol.ui
 
+import app.fullcontrol.net.AgentClient
 import app.fullcontrol.net.FrameAssembler
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Spacer
@@ -119,6 +120,9 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var stats by remember { mutableStateOf("Waiting for pictures…") }
+    var reaction by remember { mutableStateOf("Tap the screen to measure the delay") }
+    val tapAt = remember { java.util.concurrent.atomic.AtomicLong(0) } // when the last tap was made, until a picture answers it
+    val ackInfo = remember { arrayOfNulls<AgentClient.ScreenStream>(1) }
     var link by remember { mutableStateOf("Testing the connection…") }
     // With the readout open, also time the plain network path: a few tiny requests and one 256 KB download.
     LaunchedEffect(pc.id, showStats) {
@@ -141,30 +145,43 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 try {
-                    // Speed readout (shown with the "Speed" button): pictures that arrived each second, their size, and how.
+                    // Speed readout (the "Speed" button): messages that arrived each second (partial updates count, and a
+                    // still screen sends only a heartbeat every 2 s), how big they were, how acknowledgements went, and
+                    // the delay from your last tap until a picture that changed arrived.
                     var counted = 0
+                    var updates = 0
                     var countedBytes = 0L
                     var since = SystemClock.elapsedRealtime()
                     val assembler = FrameAssembler() // new per connection: the first message is always a whole picture
-                    vm.screenFrames(pc, width).collect { picture ->
+                    vm.screenFrames(pc, width) { ackInfo[0] = it }.collect { picture ->
                         val bytes = picture.bytes
                         counted++
                         countedBytes += bytes.size
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - since >= 1000) {
-                            val seconds = (now - since) / 1000.0
-                            stats = "%.1f pictures/s · %d KB each · %.1f Mbit/s · %s".format(
-                                counted / seconds, countedBytes / counted / 1024, countedBytes * 8 / seconds / 1_000_000,
-                                if (picture.live) "live stream" else "one by one (update the agent on the PC)",
-                            )
-                            counted = 0
-                            countedBytes = 0
-                            since = now
-                        }
                         val bitmap = withContext(Dispatchers.Default) { assembler.apply(bytes) }
+                        val now = SystemClock.elapsedRealtime()
                         if (bitmap != null) {
+                            updates++
                             frame = bitmap.asImageBitmap()
                             problem = null
+                            val tapped = tapAt.get()
+                            if (tapped != 0L && now - tapped > 20 && tapAt.compareAndSet(tapped, 0)) {
+                                reaction = "Last tap → changed picture: ${now - tapped} ms"
+                            }
+                        }
+                        if (now - since >= 1000) {
+                            val seconds = (now - since) / 1000.0
+                            val acks = ackInfo[0]?.acks
+                            stats = "%.1f messages/s (%.1f changed the picture) · %d KB each · %.2f Mbit/s · %s".format(
+                                counted / seconds, updates / seconds, countedBytes / counted / 1024, countedBytes * 8 / seconds / 1_000_000,
+                                if (!picture.live) "one by one (update the agent on the PC)"
+                                else if (ackInfo[0]?.acknowledged != true) "live stream, agent too old for acknowledgements"
+                                else "live stream, acknowledgements ${acks?.ok?.get()} ok / ${acks?.failed?.get()} failed" +
+                                    (acks?.lastError?.let { " ($it)" } ?: "") + ", last took ${acks?.lastMs} ms",
+                            )
+                            counted = 0
+                            updates = 0
+                            countedBytes = 0
+                            since = now
                         }
                     }
                     delay(500) // the PC ended the stream: connect again
@@ -219,6 +236,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                         onTap = {
                             showRing(it)
                             onTapped()
+                            tapAt.set(SystemClock.elapsedRealtime())
                             vm.sendInput(pc, click(it, size))
                         },
                         onLongPress = {
@@ -242,7 +260,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
         )
         if (showStats) {
             Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), shape = CircleShape, color = Color(0xE6303033)) {
-                Text(stats + "\n" + link, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 12.sp)
+                Text(stats + "\n" + reaction + "\n" + link, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 12.sp)
             }
         }
         problem?.let {

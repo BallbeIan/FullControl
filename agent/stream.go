@@ -281,7 +281,16 @@ type streamFlow struct {
 	level  atomic.Uint64    // 0.12 (smallest pictures) to 1 (as asked for), as float64 bits
 	slow   atomic.Int64     // how many times the pictures were shrunk, for the log
 	fixed  bool             // adapt=0: never adapt (for tests and diagnosis)
+
+	// A phone whose acknowledgements never arrive (blocked, failing, an app bug) must not stall the stream waiting for them:
+	// if none has come within the first few seconds, flow control is dropped for this stream and TCP's own back-pressure is all
+	// that holds pictures back.
+	began     time.Time
+	everAcked atomic.Bool
+	gaveUp    atomic.Bool
 }
+
+const ackGracePeriod = 3 * time.Second
 
 const (
 	minLevel       = 0.12
@@ -327,6 +336,7 @@ func newStreamFlow(window int64) *streamFlow {
 	rand.Read(raw[:])
 	f := &streamFlow{id: hex.EncodeToString(raw[:]), window: window}
 	f.level.Store(math.Float64bits(1))
+	f.began = time.Now()
 	f.progress.Store(time.Now().UnixNano())
 	activeStreams.Store(f.id, f)
 	return f
@@ -338,6 +348,14 @@ func (f *streamFlow) close() { activeStreams.Delete(f.id) }
 // If no acknowledgement arrives for 2 seconds it stops waiting for them (they may have been lost) rather than freeze.
 func (f *streamFlow) waitForRoom(ctx context.Context) bool {
 	for ctx.Err() == nil {
+		if f.gaveUp.Load() {
+			return true
+		}
+		if !f.everAcked.Load() && time.Since(f.began) > ackGracePeriod && f.sent.Load() >= f.window {
+			f.gaveUp.Store(true)
+			log.Printf("screen stream: the phone has not acknowledged any picture in %v, so pictures are sent without waiting for it", ackGracePeriod)
+			return true
+		}
 		if f.sent.Load()-f.acked.Load() < f.window {
 			f.progress.Store(time.Now().UnixNano())
 			return true
@@ -373,6 +391,7 @@ func ackHandler() http.Handler {
 		if n > f.sent.Load() { // can't have received more than was sent
 			n = f.sent.Load()
 		}
+		f.everAcked.Store(true)
 		advanced := false
 		for {
 			old := f.acked.Load()

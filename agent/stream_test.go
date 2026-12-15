@@ -419,3 +419,32 @@ func TestSpeedTestSendsTheRequestedAmount(t *testing.T) {
 		t.Fatalf("the data only uses %d different byte values, so a compressing link could cheat", n)
 	}
 }
+
+func TestAPhoneThatNeverAcknowledgesDoesNotStallTheStream(t *testing.T) {
+	src := &seqScreen{}
+	srv := newStreamServer(src, 0)
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/screen/stream?width=640&quality=50&fps=30&ack=1")
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("%v %v", err, resp)
+	}
+	defer resp.Body.Close()
+	started := time.Now()
+	late := 0
+	for time.Since(started) < 7*time.Second {
+		var head [4]byte
+		if _, err := io.ReadFull(resp.Body, head[:]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(resp.Body, make([]byte, binary.BigEndian.Uint32(head[:]))); err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(started) > 4*time.Second { // after the grace period, with no acknowledgement ever sent
+			late++
+		}
+	}
+	t.Logf("pictures between 4 and 7 s without any acknowledgement: %d", late)
+	if late < 15 {
+		t.Fatalf("only %d pictures in 3 seconds: the stream kept waiting for acknowledgements that never came", late)
+	}
+}
