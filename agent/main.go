@@ -133,8 +133,7 @@ func runAgent(args []string) {
 		fatal(fmt.Errorf("cannot listen on port %d (is the agent already running?): %w", *port, err))
 	}
 	if *pairingPNG != "" {
-		name, _ := os.Hostname()
-		if m, err := qrMatrix(pairingLink(name, localAddresses(), *port, token, fingerprint)); err == nil {
+		if m, err := qrMatrix(pairingCode(localAddresses(), *port, token, fingerprint)); err == nil {
 			if data, err := qrPNG(m, 6); err == nil {
 				os.WriteFile(*pairingPNG, data, 0o600)
 			}

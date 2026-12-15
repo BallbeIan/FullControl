@@ -1,32 +1,26 @@
 package app.fullcontrol.data
 
-import java.net.URI
-import java.net.URLDecoder
-
 /**
- * What the agent's QR code holds: `fullcontrol://pair?v=1&name=..&host=..&host=..&port=..&token=..&fp=..`.
- * The phone reads it straight off the PC's screen, so the certificate fingerprint can be trusted without the user
- * comparing it by eye. Plain Java (no Android classes) so it can be unit tested on the JVM.
+ * What the agent's QR code holds, in one line of capitals: `FC1/<token>/<certificate fingerprint>/<port>/<address>[/<address>...]`.
+ * (Capitals and these few characters keep the QR code small, see agent/pairing.go.) The phone reads it straight off
+ * the PC's screen, so the certificate fingerprint can be trusted without the user comparing it by eye.
+ * Plain Kotlin (no Android classes) so it can be unit tested on the JVM.
  */
-data class PairingLink(val name: String, val hosts: List<String>, val port: Int, val token: String, val fingerprint: String) {
+data class PairingLink(val hosts: List<String>, val port: Int, val token: String, val fingerprint: String) {
     companion object {
         private val hex64 = Regex("[0-9a-fA-F]{64}")
+        private val host = Regex("[0-9A-Za-z.\\-]{1,253}")
 
-        /** Returns null for anything that is not a valid FullControl pairing link. */
+        /** Returns null for anything that is not a valid FullControl pairing code. */
         fun parse(text: String): PairingLink? {
-            val uri = runCatching { URI(text.trim()) }.getOrNull() ?: return null
-            if (uri.scheme != "fullcontrol" || uri.host != "pair") return null
-            val query = HashMap<String, MutableList<String>>()
-            (uri.rawQuery ?: return null).split('&').forEach { pair ->
-                val (k, v) = pair.split('=', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-                query.getOrPut(URLDecoder.decode(k, "UTF-8")) { mutableListOf() } += URLDecoder.decode(v, "UTF-8")
-            }
-            val token = query["token"]?.firstOrNull() ?: return null
-            val fp = query["fp"]?.firstOrNull() ?: return null
-            val port = query["port"]?.firstOrNull()?.toIntOrNull() ?: return null
-            val hosts = query["host"].orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
-            if (!hex64.matches(token) || !hex64.matches(fp) || port !in 1..65535 || hosts.isEmpty()) return null
-            return PairingLink(query["name"]?.firstOrNull().orEmpty(), hosts, port, token, fp.lowercase())
+            val parts = text.trim().split('/')
+            if (parts.size < 5 || !parts[0].equals("FC1", ignoreCase = true)) return null
+            val (token, fp, portText) = parts.subList(1, 4)
+            val port = portText.toIntOrNull() ?: return null
+            val hosts = parts.drop(4)
+            if (!hex64.matches(token) || !hex64.matches(fp) || port !in 1..65535 || hosts.any { !host.matches(it) }) return null
+            // The agent writes everything in capitals; the token and fingerprint are hex, and addresses are not case sensitive.
+            return PairingLink(hosts.map { it.lowercase() }, port, token.lowercase(), fp.lowercase())
         }
     }
 }

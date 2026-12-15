@@ -12,7 +12,7 @@ import (
 // Opens the real pairing window on the runner's desktop, takes a screenshot of it (kept for review when FC_QR_SHOT is
 // set), then closes it the way a user would and checks the window loop ends.
 func TestPairingWindowOpensAndCloses(t *testing.T) {
-	link := pairingLink("TEST-PC", []string{"192.168.1.5", "100.101.102.103"}, 8443, strings.Repeat("a1", 32), strings.Repeat("b2", 32))
+	link := pairingCode([]string{"192.168.1.5", "100.101.102.103"}, 8443, strings.Repeat("a1", 32), strings.Repeat("b2", 32))
 	m, err := qrMatrix(link)
 	if err != nil {
 		t.Fatal(err)

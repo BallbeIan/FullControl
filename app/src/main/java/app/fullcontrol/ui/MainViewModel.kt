@@ -341,7 +341,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var failure: Throwable? = null
             for (host in link.hosts) {
-                val candidate = Pc(UUID.randomUUID().toString(), link.name.ifBlank { host }, host, link.port, link.token, link.fingerprint)
+                val candidate = Pc(UUID.randomUUID().toString(), host, host, link.port, link.token, link.fingerprint)
                 val result = withContext(Dispatchers.IO) { runCatching { client.info(candidate) } }
                 val info = result.getOrNull()
                 if (info == null) {

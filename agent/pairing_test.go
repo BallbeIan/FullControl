@@ -1,33 +1,35 @@
 package main
 
 import (
-	"net/url"
+	"crypto/rand"
+	"encoding/hex"
+	"regexp"
 	"strings"
 	"testing"
 )
 
-func TestPairingLinkHoldsEverythingThePhoneNeeds(t *testing.T) {
+func TestPairingCodeHoldsEverythingThePhoneNeeds(t *testing.T) {
 	token := strings.Repeat("ab", 32)
 	fp := strings.Repeat("cd", 32)
-	link := pairingLink("Tom's PC & more", []string{"192.168.1.5", "100.101.102.103"}, 8443, token, fp)
-	u, err := url.Parse(link)
-	if err != nil || u.Scheme != "fullcontrol" || u.Host != "pair" {
-		t.Fatalf("bad link %q: %v", link, err)
+	code := pairingCode([]string{"192.168.1.5", "100.101.102.103"}, 8443, token, fp)
+	want := "FC1/" + strings.ToUpper(token) + "/" + strings.ToUpper(fp) + "/8443/192.168.1.5/100.101.102.103"
+	if code != want {
+		t.Fatalf("got %s", code)
 	}
-	q := u.Query()
-	if q.Get("name") != "Tom's PC & more" || q.Get("port") != "8443" || q.Get("token") != token || q.Get("fp") != fp {
-		t.Fatalf("fields lost: %v", q)
-	}
-	if hosts := q["host"]; len(hosts) != 2 || hosts[0] != "192.168.1.5" || hosts[1] != "100.101.102.103" {
-		t.Fatalf("hosts: %v", hosts)
+	// Only characters QR's compact alphanumeric mode has, so the code stays small.
+	if !regexp.MustCompile(`^[0-9A-Z$%*+\-./: ]+$`).MatchString(code) {
+		t.Fatalf("not alphanumeric-mode text: %s", code)
 	}
 }
 
 func TestQRCodeIsBuiltAndRendered(t *testing.T) {
-	link := pairingLink("pc", []string{"10.0.0.2"}, 8443, strings.Repeat("a", 64), strings.Repeat("b", 64))
-	m, err := qrMatrix(link)
+	code := pairingCode([]string{"10.0.0.2", "100.64.0.9"}, 8443, strings.Repeat("a", 64), strings.Repeat("b", 64))
+	m, err := qrMatrix(code)
 	if err != nil || len(m) < 21 {
 		t.Fatalf("matrix: %v (%d)", err, len(m))
+	}
+	if len(m) > 55 { // 41 modules + the border at version 6; a bigger one means the compact mode was lost
+		t.Errorf("the QR code is %d modules wide, expected a small one", len(m))
 	}
 	for _, row := range m {
 		if len(row) != len(m) {
@@ -43,5 +45,23 @@ func TestQRCodeIsBuiltAndRendered(t *testing.T) {
 	}
 	if lines := strings.Count(qrText(m), "\n"); lines != (len(m)+1)/2 {
 		t.Errorf("terminal drawing has %d lines for %d rows", lines, len(m))
+	}
+}
+
+// A few percent of random payloads give a code that decoders struggle with. qrMatrix must have picked a variant that
+// reads back, for any token and fingerprint.
+func TestEveryPairingCodeReadsBack(t *testing.T) {
+	for i := 0; i < 300; i++ {
+		a, b := make([]byte, 32), make([]byte, 32)
+		rand.Read(a)
+		rand.Read(b)
+		code := pairingCode([]string{"192.168.1.5", "100.101.102.103"}[:1+i%2], 8443, hex.EncodeToString(a), hex.EncodeToString(b))
+		m, err := qrMatrix(code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !readsBack(m, code) {
+			t.Fatalf("code %d (%s) does not read back", i, code)
+		}
 	}
 }

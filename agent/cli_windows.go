@@ -116,14 +116,13 @@ func localAddresses() []string {
 func showPairing(headline, token, fingerprint string, port int) error {
 	name, _ := os.Hostname()
 	hosts := localAddresses()
-	link := pairingLink(name, hosts, port, token, fingerprint)
-	matrix, err := qrMatrix(link)
+	matrix, err := qrMatrix(pairingCode(hosts, port, token, fingerprint))
 	if err != nil {
 		return err
 	}
 	if hasConsole {
 		fmt.Fprintf(consoleOut, "%s\n\nIn the FullControl app choose Add a PC, then Scan QR code:\n\n%s\n", headline, qrText(matrix))
-		fmt.Fprintf(consoleOut, "Or enter it by hand:\n%s\n\nOr open this link on the phone:\n%s\n", pairingText(name, hosts, port, token, fingerprint), link)
+		fmt.Fprintf(consoleOut, "Or enter it by hand:\n%s\n", pairingText(name, hosts, port, token, fingerprint))
 		return nil
 	}
 	caption := headline + "\n\nOn the phone: FullControl > Add a PC > Scan QR code.\nAnyone who scans this can control this PC, so close it when done."

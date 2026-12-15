@@ -24,7 +24,7 @@ Double-click the .exe and choose Yes, or from an administrator terminal:
   start, restarts itself after a crash) and starts it. Running it again updates in place and keeps the pairing.
 - `fullcontrol-agent.exe status` (or `pair`) shows whether it is running and the pairing QR code. Double-clicked it opens a
   window with the QR code; in a terminal it draws the code with block characters and also prints the details to type by hand
-  and a `fullcontrol://pair?...` link. The code holds the addresses (local and Tailscale), port, token and certificate
+  and and nothing else. The code holds the addresses (local and Tailscale), port, token and certificate
   fingerprint; because the phone reads the fingerprint straight off the PC's screen it needs no manual comparison.
 - `fullcontrol-agent.exe uninstall [-purge]` removes the service, firewall rule and program (`-purge` also deletes the
   token and certificate).

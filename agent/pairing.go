@@ -5,37 +5,73 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
-	"net/url"
 	"strconv"
 	"strings"
 
-	qrcode "github.com/skip2/go-qrcode"
+	"github.com/makiuchi-d/gozxing"
+	zxqr "github.com/makiuchi-d/gozxing/qrcode"
+	"rsc.io/qr"
 )
 
-// pairingLink is what the QR code holds: everything the phone needs to add this PC without typing. Because the phone
-// reads it straight off this PC's screen, the certificate fingerprint in it is trustworthy, so the phone does not need
-// to ask the user to compare fingerprints. It contains the token, so it must only be shown to someone at the PC.
-func pairingLink(name string, hosts []string, port int, token, fingerprint string) string {
-	q := url.Values{}
-	q.Set("v", "1")
-	q.Set("name", name)
-	for _, h := range hosts {
-		q.Add("host", h)
-	}
-	q.Set("port", strconv.Itoa(port))
-	q.Set("token", token)
-	q.Set("fp", fingerprint)
-	return "fullcontrol://pair?" + q.Encode()
+// pairingCode is what the QR code holds: everything the phone needs to add this PC without typing, in one line:
+//
+//	FC1/<token>/<certificate fingerprint>/<port>/<address>[/<address>...]
+//
+// It is written in capitals and uses only the characters QR's compact "alphanumeric" mode has (digits, A-Z, "." and
+// "/"), which makes the code much smaller and simpler than ordinary text would, and so far easier for a camera to read.
+// Because the phone reads it straight off this PC's screen, the fingerprint in it is trustworthy and the user does not
+// compare fingerprints by eye. It contains the token, so it must only be shown to someone at the PC.
+func pairingCode(hosts []string, port int, token, fingerprint string) string {
+	parts := []string{"FC1", token, fingerprint, strconv.Itoa(port)}
+	parts = append(parts, hosts...)
+	return strings.ToUpper(strings.Join(parts, "/"))
 }
 
 // qrMatrix returns the QR code as rows of modules (true = dark), including the blank border scanners need.
+//
+// Some codes, with no mistake in them, are hard for a scanner to find or read (random data now and then looks like part
+// of the corner markers). The token never changes, so such a code would fail for ever. So every candidate is read back
+// with a Go port of the zxing decoder (the one the phone app uses); if it can't be read, the next error-correction level
+// is tried, which gives a different pattern.
 func qrMatrix(text string) ([][]bool, error) {
-	q, err := qrcode.New(text, qrcode.Medium)
-	if err != nil {
-		return nil, err
+	var first [][]bool
+	for _, level := range []qr.Level{qr.M, qr.Q, qr.L, qr.H} {
+		code, err := qr.Encode(text, level)
+		if err != nil {
+			return nil, err
+		}
+		const border = 4 // modules of blank space around the code, as the QR standard requires
+		n := code.Size + 2*border
+		m := make([][]bool, n)
+		for y := range m {
+			m[y] = make([]bool, n)
+			for x := range m[y] {
+				m[y][x] = code.Black(x-border, y-border)
+			}
+		}
+		if first == nil {
+			first = m
+		}
+		if readsBack(m, text) {
+			return m, nil
+		}
 	}
-	return q.Bitmap(), nil
+	return first, nil // none verified (very unlikely): the first is still a valid code
+}
+
+// readsBack draws the code the way a screen would show it and tries to read it with a decoder.
+func readsBack(m [][]bool, want string) bool {
+	img := image.NewGray(image.Rect(0, 0, (len(m)+10)*4, (len(m)+10)*4)) // a margin like a camera picture has
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.Gray{255}), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(20, 20, 20+len(m)*4, 20+len(m)*4), qrImage(m, 4), image.Point{}, draw.Src)
+	bitmap, err := gozxing.NewBinaryBitmapFromImage(img)
+	if err != nil {
+		return false
+	}
+	result, err := zxqr.NewQRCodeReader().Decode(bitmap, nil)
+	return err == nil && result.GetText() == want
 }
 
 // qrImage draws the matrix black on white with each module `scale` pixels wide.
