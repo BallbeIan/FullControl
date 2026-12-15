@@ -254,6 +254,8 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         val failed = java.util.concurrent.atomic.AtomicLong()
         @Volatile var lastError: String? = null
         @Volatile var lastMs = 0L
+        /** What the PC says it spends its time on, from the acknowledgement replies: "capture=5;encode=20;write=300;wait=1800" (ms). */
+        @Volatile var agentStats: String? = null
     }
 
     private fun acknowledger(pc: Pc, id: String, stats: AckStats): (Long) -> Unit {
@@ -269,6 +271,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
                         val started = System.nanoTime()
                         val reply = call(pc, "POST", "/screen/ack?id=$id&n=$n")
                         stats.lastMs = (System.nanoTime() - started) / 1_000_000
+                        reply.agentStats?.let { stats.agentStats = it }
                         if (reply.code == 204) stats.ok.incrementAndGet() else {
                             stats.failed.incrementAndGet()
                             stats.lastError = "answer ${reply.code}"
@@ -304,7 +307,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         }
     }
 
-    private class Reply(val code: Int, val bytes: ByteArray) {
+    private class Reply(val code: Int, val bytes: ByteArray, val agentStats: String? = null) {
         val text: String get() = String(bytes, Charsets.UTF_8)
     }
 
@@ -340,7 +343,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
             val code = connection.responseCode
             if (code == 401) throw AgentError.Unauthorized()
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            return Reply(code, stream?.use { it.readBytes() } ?: ByteArray(0))
+            return Reply(code, stream?.use { it.readBytes() } ?: ByteArray(0), connection.getHeaderField("X-FC-Stats"))
         } catch (e: SSLException) {
             throw if (e.hasCause<PinMismatch>()) AgentError.CertMismatch() else AgentError.Unreachable(e)
         } catch (e: IOException) {

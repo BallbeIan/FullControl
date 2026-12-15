@@ -122,6 +122,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var stats by remember { mutableStateOf("Waiting for pictures…") }
+    var pcSays by remember { mutableStateOf("PC: no report yet") }
     var reaction by remember { mutableStateOf("Tap the screen to measure the delay") }
     var version by remember { mutableIntStateOf(0) } // bumped when the shared bitmap was drawn on, so the screen redraws
     val changesAfterTap = remember { mutableListOf<String>() }
@@ -181,6 +182,10 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                         if (now - since >= 1000) {
                             val seconds = (now - since) / 1000.0
                             val acks = ackInfo[0]?.acks
+                            acks?.agentStats?.let { raw ->
+                                val v = raw.split(';').associate { it.substringBefore('=') to it.substringAfter('=') }
+                                pcSays = "PC per picture: capture ${v["capture"]} ms · encode ${v["encode"]} ms · send ${v["write"]} ms · waited for acknowledgements ${v["wait"]} ms"
+                            }
                             stats = "%.1f messages/s (%.1f changed the picture) · %d KB each · %.2f Mbit/s · %s".format(
                                 counted / seconds, updates / seconds, countedBytes / counted / 1024, countedBytes * 8 / seconds / 1_000_000,
                                 if (!picture.live) "one by one (update the agent on the PC)"
@@ -274,7 +279,7 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
         )
         if (showStats) {
             Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), shape = CircleShape, color = Color(0xE6303033)) {
-                Text(stats + "\n" + reaction + "\n" + link, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 12.sp)
+                Text(stats + "\n" + pcSays + "\n" + reaction + "\n" + link, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 12.sp)
             }
         }
         problem?.let {

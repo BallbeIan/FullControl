@@ -111,6 +111,9 @@ func streamHandler(src screenSource) http.Handler {
 				}
 				flusher.Flush()
 				took := time.Since(writeStart)
+				if flow != nil {
+					flow.note(statWrite, took)
+				}
 				stats.writes++
 				stats.writeTotal += took
 				stats.writeWorst = max(stats.writeWorst, took)
@@ -161,8 +164,12 @@ func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, til
 	img := first
 	failures := 0
 	for ctx.Err() == nil {
-		if flow != nil && !flow.waitForRoom(ctx) {
-			return
+		if flow != nil {
+			waitStart := time.Now()
+			if !flow.waitForRoom(ctx) {
+				return
+			}
+			flow.note(statWait, time.Since(waitStart))
 		}
 		for tiles && len(out) > 0 && ctx.Err() == nil { // never skip a packet: the next one builds on it
 			sleepCtx(ctx, 4*time.Millisecond)
@@ -233,6 +240,10 @@ func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, til
 			data = packet
 		}
 		stats.encode += time.Since(encodeStart)
+		if flow != nil {
+			flow.note(statEncode, time.Since(encodeStart))
+			flow.note(statCapture, encodeStart.Sub(began))
+		}
 		stats.frames++
 		if tiles { // every packet matters: wait for the sender rather than replace it
 			if flow != nil {
@@ -304,13 +315,18 @@ type streamFlow struct {
 	totalBytes   atomic.Int64
 	cumBytes     [64]atomic.Int64 // bytes written up to and including picture n, at index n%64
 
+	// What the agent has been spending its time on, as a running average per picture (microseconds): the phone shows it, so
+	// a slow stream can be told apart as capture, encoding, sending, or waiting for acknowledgements.
+	avg [4]atomic.Int64
+
 	began     time.Time
 	everAcked atomic.Bool
 	gaveUp    atomic.Bool
 }
 
 const (
-	ackGracePeriod = 3 * time.Second
+	statCapture, statEncode, statWrite, statWait = 0, 1, 2, 3
+	ackGracePeriod                               = 3 * time.Second
 	// About what a 6 Mbit/s link carries in one round trip: more than this unacknowledged means pictures queue up.
 	maxUnackedBytes = 48 << 10
 )
@@ -323,6 +339,17 @@ func (f *streamFlow) unackedBytes() int64 {
 		written -= f.cumBytes[acked%int64(len(f.cumBytes))].Load()
 	}
 	return written + f.pendingBytes.Load()
+}
+
+func (f *streamFlow) note(which int, d time.Duration) {
+	old := f.avg[which].Load()
+	f.avg[which].Store((old*3 + d.Microseconds()) / 4)
+}
+
+// statsHeader is the averages as "capture=5;encode=20;write=300;wait=1800" (milliseconds).
+func (f *streamFlow) statsHeader() string {
+	ms := func(i int) int64 { return f.avg[i].Load() / 1000 }
+	return fmt.Sprintf("capture=%d;encode=%d;write=%d;wait=%d", ms(statCapture), ms(statEncode), ms(statWrite), ms(statWait))
 }
 
 func (f *streamFlow) enqueued(n int) { f.pending.Add(1); f.pendingBytes.Add(int64(n)) }
@@ -446,6 +473,7 @@ func ackHandler() http.Handler {
 				f.observe(now.Sub(time.Unix(0, at)))
 			}
 		}
+		w.Header().Set("X-FC-Stats", f.statsHeader())
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
