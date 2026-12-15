@@ -132,7 +132,7 @@ jobs:
             Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);' -Name W -Namespace N
             foreach ($i in 1..600) { [N.W]::SetCursorPos(100 + ($i * 7) % 600, 200 + ($i * 3) % 300) | Out-Null; Start-Sleep -Milliseconds 15 }
           }
-          $resp = $http.GetAsync('https://localhost:18443/screen/stream?width=1280&quality=60&fps=30', [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).Result
+          $resp = $http.GetAsync('https://localhost:18443/screen/stream?width=1280&quality=60&fps=30&tiles=1', [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).Result
           if ($resp.StatusCode -ne 'OK') { Fail "stream answered $($resp.StatusCode)" }
           else {
             $s = $resp.Content.ReadAsStreamAsync().Result
