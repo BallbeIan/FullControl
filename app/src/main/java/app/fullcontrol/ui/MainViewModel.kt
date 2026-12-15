@@ -1,6 +1,7 @@
 package app.fullcontrol.ui
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import android.app.Application
@@ -171,13 +172,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * The PC's screen as a stream of JPEG pictures: the live stream if the agent has it, otherwise (an older agent)
      * one picture after another, about ten a second. Ends if the connection drops; the caller reconnects.
      */
-    fun screenFrames(pc: Pc, width: Int): Flow<ByteArray> = flow {
+    fun screenFrames(pc: Pc, width: Int): Flow<ScreenFrame> = flow {
         try {
-            emitAll(api(pc).screenStream(width))
+            emitAll(api(pc).screenStream(width).map { ScreenFrame(it, live = true) })
         } catch (e: AgentError.StreamUnsupported) {
             while (true) {
                 val started = System.nanoTime()
-                emit(api(pc).screen(width))
+                emit(ScreenFrame(api(pc).screen(width), live = false))
                 delay((100 - (System.nanoTime() - started) / 1_000_000).coerceAtLeast(10))
             }
         }
@@ -390,3 +391,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         add = add.copy(error = message)
     }
 }
+
+/** One picture of a PC's screen. [live] is false when the agent is too old for the stream and pictures come one by one. */
+class ScreenFrame(val bytes: ByteArray, val live: Boolean)

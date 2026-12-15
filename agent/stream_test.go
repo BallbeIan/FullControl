@@ -9,9 +9,10 @@ import (
 	"image/color"
 	"image/jpeg"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -200,26 +201,33 @@ func TestStreamStopsWhenThePhoneLeaves(t *testing.T) {
 // ---- latency when the client is slower than the PC ----
 
 // seqScreen makes big, noisy pictures (like a busy screen: large JPEGs) that carry their own number in the top-left
-// corner as 12 black or white squares, so a test can tell how old a picture is when it arrives.
-type seqScreen struct{ made atomic.Int64 }
+// corner as 12 black or white squares, so a test can tell how old a picture is when it arrives. It makes pictures of
+// whatever width it is asked for, so shrinking them really makes them smaller.
+type seqScreen struct {
+	made  atomic.Int64
+	times sync.Map // picture number -> when it was made
+}
 
 func (*seqScreen) Supported() bool { return true }
-func (s *seqScreen) Capture(int) (*image.RGBA, error) {
+func (s *seqScreen) Capture(width int) (*image.RGBA, error) {
 	n := s.made.Add(1)
-	img := image.NewRGBA(image.Rect(0, 0, 1280, 720))
+	s.times.Store(n, time.Now())
+	w, h := width, width*9/16
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	r := uint32(n)*2654435761 + 1
 	for i := 0; i < len(img.Pix); i += 4 {
 		r = r*1664525 + 1013904223
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = uint8(r>>8), uint8(r>>16), uint8(r>>24), 255
 	}
+	cell := w / 16
 	for bit := 0; bit < 12; bit++ {
 		c := color.RGBA{0, 0, 0, 255}
 		if n>>bit&1 == 1 {
 			c = color.RGBA{255, 255, 255, 255}
 		}
-		for y := 0; y < 40; y++ {
-			for x := 0; x < 40; x++ {
-				img.SetRGBA(bit*40+x, y, c)
+		for y := 0; y < cell; y++ {
+			for x := 0; x < cell; x++ {
+				img.SetRGBA(bit*cell+x, y, c)
 			}
 		}
 	}
@@ -232,9 +240,10 @@ func pictureNumber(t *testing.T, data []byte) int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cell := img.Bounds().Dx() / 16
 	var n int64
 	for bit := 0; bit < 12; bit++ {
-		y, _, _, _ := img.At(bit*40+20, 20).RGBA()
+		y, _, _, _ := img.At(bit*cell+cell/2, cell/2).RGBA()
 		if y>>8 > 128 {
 			n |= 1 << bit
 		}
@@ -242,25 +251,69 @@ func pictureNumber(t *testing.T, data []byte) int64 {
 	return n
 }
 
-// slowClient reads pictures at about 8 a second (much slower than the PC can make them) for a while and reports how many
-// pictures behind the newest one each arriving picture was. If ack is true it acknowledges every picture like the app does.
-func slowClient(t *testing.T, base string, src *seqScreen, ack bool, d time.Duration) (worstLag int64, received int) {
-	t.Helper()
-	url := base + "?width=1280&quality=60&fps=30"
-	if ack {
-		url += "&ack=1"
+// slowListener limits how fast the server can write to each connection, like a slow link (a Tailscale relay, weak Wi-Fi).
+type slowListener struct {
+	net.Listener
+	bytesPerSecond int
+}
+
+func (l slowListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	return &slowConn{Conn: c, bps: l.bytesPerSecond}, err
+}
+
+type slowConn struct {
+	net.Conn
+	bps int
+}
+
+func (c *slowConn) Write(p []byte) (int, error) {
+	written := 0
+	for written < len(p) {
+		n, err := c.Conn.Write(p[written:min(written+4096, len(p))])
+		written += n
+		if err != nil {
+			return written, err
+		}
+		time.Sleep(time.Duration(n) * time.Second / time.Duration(c.bps))
 	}
-	resp, err := http.Get(url)
+	return written, nil
+}
+
+func newStreamServer(src screenSource, bytesPerSecond int) *httptest.Server {
+	mux := http.NewServeMux()
+	mux.Handle("/screen/stream", streamHandler(src))
+	mux.Handle("/screen/ack", ackHandler())
+	srv := httptest.NewUnstartedServer(mux)
+	if bytesPerSecond > 0 {
+		srv.Listener = slowListener{srv.Listener, bytesPerSecond}
+	}
+	srv.Start()
+	return srv
+}
+
+// readerStats is what a client saw over a while: how old pictures were when they arrived, and how many arrived.
+type readerStats struct {
+	received          int
+	meanAge, worstAge time.Duration
+	kilobytes         int
+}
+
+// readFor reads the stream for d with a client that acknowledges every picture straight away (as the app does) and
+// returns the ages of pictures after the first `warmup`.
+func readFor(t *testing.T, base string, src *seqScreen, query string, warmup, d time.Duration, pause time.Duration) readerStats {
+	t.Helper()
+	resp, err := http.Get(base + "/screen/stream?width=1280&quality=60&fps=30&" + query)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("%v %v", err, resp)
 	}
 	defer resp.Body.Close()
 	id := resp.Header.Get("X-Stream-Id")
-	if ack && id == "" {
-		t.Fatal("no stream id for acknowledgements")
-	}
-	end := time.Now().Add(d)
-	for time.Now().Before(end) {
+	started := time.Now()
+	var st readerStats
+	var total time.Duration
+	var counted, got int
+	for time.Since(started) < d {
 		var head [4]byte
 		if _, err := io.ReadFull(resp.Body, head[:]); err != nil {
 			break
@@ -269,55 +322,69 @@ func slowClient(t *testing.T, base string, src *seqScreen, ack bool, d time.Dura
 		if _, err := io.ReadFull(resp.Body, data); err != nil {
 			break
 		}
-		received++
-		if ack {
-			r, err := http.Post(fmt.Sprintf("%s/ack?id=%s&n=%d", strings.TrimSuffix(base, "/stream"), id, received), "", nil)
+		got++
+		if id != "" {
+			r, err := http.Post(fmt.Sprintf("%s/screen/ack?id=%s&n=%d", base, id, got), "", nil)
 			if err != nil || r.StatusCode != http.StatusNoContent {
 				t.Fatalf("ack failed: %v %v", err, r)
 			}
 			r.Body.Close()
 		}
-		// ignore the first second, while things warm up
-		if received > 8 {
-			if lag := src.made.Load() - pictureNumber(t, data); lag > worstLag {
-				worstLag = lag
-			}
+		if time.Since(started) > warmup {
+			made, _ := src.times.Load(pictureNumber(t, data))
+			age := time.Since(made.(time.Time))
+			total += age
+			counted++
+			st.worstAge = max(st.worstAge, age)
+			st.kilobytes += len(data) / 1024
 		}
-		time.Sleep(120 * time.Millisecond)
+		time.Sleep(pause)
 	}
-	return worstLag, received
-}
-
-func newStreamServer(src screenSource) *httptest.Server {
-	mux := http.NewServeMux()
-	mux.Handle("/screen/stream", streamHandler(src))
-	mux.Handle("/screen/ack", ackHandler())
-	return httptest.NewServer(mux)
+	st.received = counted
+	if counted > 0 {
+		st.meanAge = total / time.Duration(counted)
+		st.kilobytes /= counted
+	}
+	return st
 }
 
 func TestWithAcknowledgementsAPictureIsNeverFarBehind(t *testing.T) {
+	// A client that handles only 8 pictures a second, on a fast link: pictures must not queue up in buffers.
 	src := &seqScreen{}
-	srv := newStreamServer(src)
+	srv := newStreamServer(src, 0)
 	defer srv.Close()
-	worst, received := slowClient(t, srv.URL+"/screen/stream", src, true, 4*time.Second)
-	t.Logf("with acknowledgements: %d pictures received, the oldest was %d pictures behind", received, worst)
-	if received < 15 {
-		t.Fatalf("only %d pictures arrived", received)
+	st := readFor(t, srv.URL, src, "ack=1", time.Second, 4*time.Second, 120*time.Millisecond)
+	t.Logf("slow reader, with acknowledgements: %d pictures, average age %v, oldest %v", st.received, st.meanAge, st.worstAge)
+	if st.received < 10 {
+		t.Fatalf("only %d pictures arrived", st.received)
 	}
-	// The bound is the window (3) plus what is being made and sent, and jitter on a slow machine: a few pictures. Without
-	// flow control the delay keeps growing (80+ pictures behind on a fast machine), so 20 cleanly tells them apart.
-	if worst > 20 {
-		t.Fatalf("a picture arrived %d pictures late: the stream queued up", worst)
+	if st.meanAge > 700*time.Millisecond {
+		t.Fatalf("pictures were %v old on average: the stream queued up", st.meanAge)
 	}
 }
 
-func TestWithoutAcknowledgementsASlowClientFallsFarBehind(t *testing.T) {
-	// This documents the problem the acknowledgements solve (the 1.1 app does not send them): the pictures pile up in
-	// buffers between the PC and the phone, so what the phone shows is old. Only logged, not asserted: how much piles up
-	// depends on the machine's buffers and speed (80+ pictures behind locally, less on a slow CI machine).
-	src := &seqScreen{}
-	srv := newStreamServer(src)
-	defer srv.Close()
-	worst, _ := slowClient(t, srv.URL+"/screen/stream", src, false, 4*time.Second)
-	t.Logf("without acknowledgements: the oldest picture was %d pictures behind", worst)
+func TestOnASlowLinkPicturesAreShrunkSoTheyStayFresh(t *testing.T) {
+	// 300 KB/s is about 2.4 Mbit/s: far too little for full-size busy pictures (several hundred KB each).
+	const link = 300 * 1024
+	fixed := &seqScreen{}
+	srvFixed := newStreamServer(fixed, link)
+	defer srvFixed.Close()
+	before := readFor(t, srvFixed.URL, fixed, "ack=1&adapt=0", 4*time.Second, 11*time.Second, 0)
+
+	adaptive := &seqScreen{}
+	srvAdaptive := newStreamServer(adaptive, link)
+	defer srvAdaptive.Close()
+	after := readFor(t, srvAdaptive.URL, adaptive, "ack=1", 4*time.Second, 11*time.Second, 0)
+
+	t.Logf("slow link, full-size pictures: %d pictures, %d KB each, average age %v, oldest %v", before.received, before.kilobytes, before.meanAge, before.worstAge)
+	t.Logf("slow link, adapting:           %d pictures, %d KB each, average age %v, oldest %v", after.received, after.kilobytes, after.meanAge, after.worstAge)
+	if after.received < 5 {
+		t.Fatalf("only %d pictures arrived once adapted", after.received)
+	}
+	if after.meanAge > 700*time.Millisecond {
+		t.Fatalf("even adapted, pictures were %v old on average", after.meanAge)
+	}
+	if after.meanAge*2 > before.meanAge {
+		t.Fatalf("adapting did not help enough: %v against %v", after.meanAge, before.meanAge)
+	}
 }

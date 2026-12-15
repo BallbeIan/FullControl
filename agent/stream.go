@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/jpeg"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -27,7 +29,7 @@ import (
 // phone can tell the connection is alive.
 //
 // Flow control: with `ack=1` the phone tells the PC how many pictures it has received (POST /screen/ack?id=...&n=...,
-// the id comes from the X-Stream-Id header), and the PC never has more than `window` (default 3) pictures sent but not yet
+// the id comes from the X-Stream-Id header), and the PC never has more than `window` (default 2) pictures sent but not yet
 // acknowledged. Without this, pictures a slow link can't carry pile up in buffers on the way (the socket, the link between
 // the service and its helper, the network) and the phone shows what the screen looked like many seconds ago. With it the
 // delay is bounded by a few pictures however slow the link is. Without `ack=1` (app 1.1) there is no such limit.
@@ -52,7 +54,8 @@ func streamHandler(src screenSource) http.Handler {
 		fps := intParam(r, "fps", 30, 1, 60)
 		var flow *streamFlow
 		if r.URL.Query().Get("ack") == "1" {
-			flow = newStreamFlow(int64(intParam(r, "window", 3, 1, 30)))
+			flow = newStreamFlow(int64(intParam(r, "window", 2, 1, 30)))
+			flow.fixed = r.URL.Query().Get("adapt") == "0"
 			defer flow.close()
 			w.Header().Set("X-Stream-Id", flow.id)
 		}
@@ -82,18 +85,21 @@ func streamHandler(src screenSource) http.Handler {
 		for {
 			select {
 			case <-ctx.Done():
-				stats.log(sent, time.Since(started))
+				stats.log(sent, time.Since(started), flow)
 				return
 			case jpegBytes := <-frames:
+				if flow != nil {
+					flow.sentAt[(flow.sent.Load()+1)%int64(len(flow.sentAt))].Store(time.Now().UnixNano())
+				}
 				control.SetWriteDeadline(time.Now().Add(10 * time.Second)) // a stuck phone must not hold the stream for ever
 				var head [4]byte
 				binary.BigEndian.PutUint32(head[:], uint32(len(jpegBytes)))
 				if _, err := w.Write(head[:]); err != nil {
-					stats.log(sent, time.Since(started))
+					stats.log(sent, time.Since(started), flow)
 					return
 				}
 				if _, err := w.Write(jpegBytes); err != nil {
-					stats.log(sent, time.Since(started))
+					stats.log(sent, time.Since(started), flow)
 					return
 				}
 				flusher.Flush()
@@ -112,12 +118,16 @@ type streamStats struct {
 	capture, encode time.Duration
 }
 
-func (s *streamStats) log(sent int, took time.Duration) {
+func (s *streamStats) log(sent int, took time.Duration, flow *streamFlow) {
 	if s.frames == 0 || took < time.Second {
 		return
 	}
-	log.Printf("screen stream ended: %d pictures sent in %.1fs (%.1f a second); per picture: capture %d ms, encode %d ms",
-		sent, took.Seconds(), float64(sent)/took.Seconds(), (s.capture / time.Duration(s.frames)).Milliseconds(), (s.encode / time.Duration(s.frames)).Milliseconds())
+	extra := ""
+	if flow != nil {
+		extra = fmt.Sprintf("; the link was too slow for full-size pictures %d times, final quality level %.2f", flow.slow.Load(), flow.currentLevel())
+	}
+	log.Printf("screen stream ended: %d pictures sent in %.1fs (%.1f a second); per picture: capture %d ms, encode %d ms%s",
+		sent, took.Seconds(), float64(sent)/took.Seconds(), (s.capture / time.Duration(s.frames)).Milliseconds(), (s.encode / time.Duration(s.frames)).Milliseconds(), extra)
 }
 
 var crcTable = crc32.MakeTable(crc32.Castagnoli) // uses the CPU's own checksum instruction
@@ -134,8 +144,12 @@ func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, wid
 			return
 		}
 		began := time.Now()
+		useWidth, useQuality := width, quality
+		if flow != nil {
+			useWidth, useQuality = flow.shaped(width, quality)
+		}
 		if img == nil {
-			captured, err := src.Capture(width)
+			captured, err := src.Capture(useWidth)
 			stats.capture += time.Since(began)
 			if err != nil { // e.g. a switch of desktop (the lock screen): try again shortly, give up after a while
 				if failures++; failures > 20 {
@@ -149,8 +163,8 @@ func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, wid
 		} else {
 			stats.capture += time.Since(began)
 		}
-		if img.Bounds().Dx() > width {
-			img = scaleTo(img, width)
+		if img.Bounds().Dx() > useWidth {
+			img = scaleTo(img, useWidth)
 		}
 		sum := crc32.Checksum(img.Pix, crcTable)
 		if haveLast && sum == lastSum && time.Since(lastSent) < 2*time.Second {
@@ -160,7 +174,7 @@ func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, wid
 		}
 		encodeStart := time.Now()
 		buf.Reset()
-		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: useQuality}); err != nil {
 			return
 		}
 		stats.encode += time.Since(encodeStart)
@@ -201,6 +215,50 @@ type streamFlow struct {
 	sent     atomic.Int64 // pictures written to the connection
 	acked    atomic.Int64 // pictures the phone says it has received
 	progress atomic.Int64 // when the window last opened or an acknowledgement last arrived (unix nanoseconds)
+
+	// Adapting to the link: how long each picture took from being sent to being acknowledged. If that is long, the link
+	// can't carry pictures this big, so they are made smaller (quality and size); if it is short they grow back.
+	sentAt [64]atomic.Int64 // when picture number n was written, at index n%64 (unix nanoseconds)
+	level  atomic.Uint64    // 0.12 (smallest pictures) to 1 (as asked for), as float64 bits
+	slow   atomic.Int64     // how many times the pictures were shrunk, for the log
+	fixed  bool             // adapt=0: never adapt (for tests and diagnosis)
+}
+
+const (
+	minLevel       = 0.12
+	tooSlow        = 300 * time.Millisecond // a picture took longer than this to be acknowledged: shrink
+	fastEnough     = 120 * time.Millisecond // shorter than this: grow back
+	minAdaptedQual = 22
+)
+
+func (f *streamFlow) currentLevel() float64 { return math.Float64frombits(f.level.Load()) }
+
+// observe is told how long the newest acknowledged picture took, and adjusts the level (multiplicative decrease, slow
+// increase, so it settles just under what the link can carry).
+func (f *streamFlow) observe(took time.Duration) {
+	if f.fixed {
+		return
+	}
+	level := f.currentLevel()
+	switch {
+	case took > tooSlow:
+		level = math.Max(minLevel, level*0.7)
+		f.slow.Add(1)
+	case took < fastEnough:
+		level = math.Min(1, level+0.04)
+	}
+	f.level.Store(math.Float64bits(level))
+}
+
+// shaped turns what the phone asked for into what to make now: smaller and rougher as the level drops.
+func (f *streamFlow) shaped(width, quality int) (int, int) {
+	level := f.currentLevel()
+	w := max(int(float64(width)*(0.45+0.55*level)), 160)
+	q := quality
+	if quality > minAdaptedQual {
+		q = minAdaptedQual + int(float64(quality-minAdaptedQual)*level)
+	}
+	return min(w, width), q
 }
 
 var activeStreams sync.Map // stream id -> *streamFlow
@@ -209,6 +267,7 @@ func newStreamFlow(window int64) *streamFlow {
 	var raw [8]byte
 	rand.Read(raw[:])
 	f := &streamFlow{id: hex.EncodeToString(raw[:]), window: window}
+	f.level.Store(math.Float64bits(1))
 	f.progress.Store(time.Now().UnixNano())
 	activeStreams.Store(f.id, f)
 	return f
@@ -255,13 +314,24 @@ func ackHandler() http.Handler {
 		if n > f.sent.Load() { // can't have received more than was sent
 			n = f.sent.Load()
 		}
+		advanced := false
 		for {
 			old := f.acked.Load()
-			if n <= old || f.acked.CompareAndSwap(old, n) {
+			if n <= old {
+				break
+			}
+			if f.acked.CompareAndSwap(old, n) {
+				advanced = true
 				break
 			}
 		}
-		f.progress.Store(time.Now().UnixNano())
+		now := time.Now()
+		f.progress.Store(now.UnixNano())
+		if advanced && f.sent.Load()-n < int64(len(f.sentAt)) {
+			if at := f.sentAt[n%int64(len(f.sentAt))].Load(); at != 0 {
+				f.observe(now.Sub(time.Unix(0, at)))
+			}
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 }

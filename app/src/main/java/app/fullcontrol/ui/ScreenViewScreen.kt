@@ -1,6 +1,8 @@
 package app.fullcontrol.ui
 
 import android.graphics.BitmapFactory
+import android.os.SystemClock
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.draw.drawWithContent
@@ -89,12 +91,19 @@ fun ScreenViewScreen(vm: MainViewModel, pcId: String) {
     }
     // Tapping the screen moves the PC's text cursor somewhere else, so what was typed so far no longer matches the box.
     var taps by remember { mutableIntStateOf(0) }
+    var showStats by rememberSaveable { mutableStateOf(false) }
 
     // The picture takes all the room that is left, so the typing box and the keys always stay visible above the keyboard.
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        BackButton(pc.name) { vm.back() }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BackButton(pc.name) { vm.back() }
+            Spacer(Modifier.weight(1f))
+            androidx.compose.material3.TextButton({ showStats = !showStats }) {
+                Text(if (showStats) "Hide speed" else "Speed", fontSize = 13.sp)
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            LiveScreen(vm, pc, onTapped = { taps++ })
+            LiveScreen(vm, pc, showStats = showStats, onTapped = { taps++ })
         }
         KeyBar(
             resetTyping = taps,
@@ -106,9 +115,10 @@ fun ScreenViewScreen(vm: MainViewModel, pcId: String) {
 
 /** Shows the PC's screen live while the app is in front, and reconnects by itself if the connection drops. */
 @Composable
-private fun LiveScreen(vm: MainViewModel, pc: Pc, onTapped: () -> Unit) {
+private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: () -> Unit) {
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var stats by remember { mutableStateOf("Waiting for pictures…") }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Ask for about as many pixels as the phone's screen is wide: more would only cost time.
     val width = (LocalConfiguration.current.screenWidthDp * LocalDensity.current.density).toInt().coerceIn(640, 1280)
@@ -117,7 +127,25 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, onTapped: () -> Unit) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 try {
-                    vm.screenFrames(pc, width).collect { bytes ->
+                    // Speed readout (shown with the "Speed" button): pictures that arrived each second, their size, and how.
+                    var counted = 0
+                    var countedBytes = 0L
+                    var since = SystemClock.elapsedRealtime()
+                    vm.screenFrames(pc, width).collect { picture ->
+                        val bytes = picture.bytes
+                        counted++
+                        countedBytes += bytes.size
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - since >= 1000) {
+                            val seconds = (now - since) / 1000.0
+                            stats = "%.1f pictures/s · %d KB each · %.1f Mbit/s · %s".format(
+                                counted / seconds, countedBytes / counted / 1024, countedBytes * 8 / seconds / 1_000_000,
+                                if (picture.live) "live stream" else "one by one (update the agent on the PC)",
+                            )
+                            counted = 0
+                            countedBytes = 0
+                            since = now
+                        }
                         val bitmap = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
                         if (bitmap != null) {
                             frame = bitmap.asImageBitmap()
@@ -197,6 +225,11 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, onTapped: () -> Unit) {
                     }
                 },
         )
+        if (showStats) {
+            Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), shape = CircleShape, color = Color(0xE6303033)) {
+                Text(stats, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 12.sp)
+            }
+        }
         problem?.let {
             Surface(Modifier.align(Alignment.TopCenter).padding(top = 8.dp), shape = CircleShape, color = Color(0xE6303033)) {
                 Text(it, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 13.sp)
