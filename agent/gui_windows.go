@@ -155,11 +155,11 @@ func runGUI() int {
 	view = webview2.NewWithOptions(webview2.WebViewOptions{
 		DataPath:      filepath.Join(dataDir, "FullControl", "webview"),
 		AutoFocus:     true,
-		WindowOptions: webview2.WindowOptions{Title: "FullControl", Width: 520, Height: 800, IconId: 1, Center: true},
+		WindowOptions: webview2.WindowOptions{Title: "FullControl", Width: 520, Height: 720, IconId: 1, Center: true},
 	})
 	if view != nil {
 		defer view.Destroy()
-		view.SetSize(520, 800, webview2.HintNone)
+		view.SetSize(520, 720, webview2.HintNone)
 		view.Navigate(url)
 		view.Run()
 		return 0
@@ -168,7 +168,7 @@ func runGUI() int {
 	// No WebView2: use an Edge application window.
 	if edge := findEdge(); edge != "" {
 		profile := filepath.Join(dataDir, "FullControl", "edge")
-		cmd := exec.Command(edge, "--app="+url, "--window-size=520,800", "--user-data-dir="+profile, "--no-first-run")
+		cmd := exec.Command(edge, "--app="+url, "--window-size=520,720", "--user-data-dir="+profile, "--no-first-run")
 		if err := cmd.Start(); err == nil {
 			for {
 				select {

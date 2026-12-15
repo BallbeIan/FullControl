@@ -96,11 +96,21 @@ class AgentClientTest {
         try {
             val started = System.nanoTime()
             var count = 0
+            var tilePackets = 0
             while (System.nanoTime() - started < 2_000_000_000L) {
-                val jpeg = stream.next() ?: break
-                assertTrue("not a JPEG", jpeg.size > 100 && jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte())
+                val message = stream.next() ?: break
+                if (count == 0) {
+                    assertTrue("the first message must be a whole JPEG", message.size > 100 && message[0] == 0xFF.toByte() && message[1] == 0xD8.toByte())
+                } else if (FrameProtocol.isTilePacket(message)) {
+                    assertTrue("a damaged tile packet", FrameProtocol.parse(message) != null)
+                    tilePackets++
+                } else {
+                    assertTrue("neither a JPEG nor a tile packet", message.size > 100 && message[0] == 0xFF.toByte() && message[1] == 0xD8.toByte())
+                }
                 count++
             }
+            // The test pattern only changes a stripe at a time, so most messages should be partial pictures.
+            assertTrue("no tile packets arrived ($count messages)", tilePackets > 0)
             // one picture per request manages a handful a second; the stream should be several times better. (This also proves
             // the acknowledgements flow: the agent keeps only 3 pictures in flight, so without them it would stall after 3.)
             assertTrue("only $count pictures in 2 seconds", count >= 12)

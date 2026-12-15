@@ -99,7 +99,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** The version of this app, for example "1.4". */
-    val appVersion: String = app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "?"
+    val appVersion: String = (app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "0").substringBefore('-')
 
     /** Asks GitHub for the newest release. [quiet] checks (the automatic one when the app opens) don't show errors. */
     fun checkForUpdate(quiet: Boolean = false) {
