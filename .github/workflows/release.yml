@@ -1,10 +1,14 @@
 name: Release
 
-# Publishes a signed APK to GitHub Releases when a version tag is pushed:
+# Publishes the signed APK and the Windows installer to GitHub Releases when a version tag is pushed:
 #   git tag v1.1 && git push origin v1.1
 # The tag must match versionName in app/build.gradle.kts (v1.1 <-> "1.1").
 # Needs four repository secrets (see the "Keys" and "Release routine" sections in Android/CLAUDE.md): KEYSTORE_BASE64,
 # KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD.
+#
+# The Windows program and installer are signed through SignPath (https://signpath.io) when the secret SIGNPATH_API_TOKEN and
+# the variable SIGNPATH_ORGANIZATION_ID are set (project slug "fullcontrol", policy "release-signing", artifact
+# configurations in signpath/). Without them the release is built unsigned and Windows SmartScreen will warn.
 
 on:
   push:
@@ -18,7 +22,125 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.ref_name }}
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Check the tag matches the app version
+        shell: bash
+        run: |
+          version=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match versionName \"$version\" in app/build.gradle.kts"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "FILE_VERSION=${version%%-*}" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: agent/go.mod
+
+      - name: Build the agent (with its icon and version info)
+        shell: bash
+        working-directory: agent
+        run: |
+          go install github.com/tc-hib/go-winres@latest
+          "$(go env GOPATH)/bin/go-winres" make --product-version="$FILE_VERSION" --file-version="$FILE_VERSION"
+          go vet ./...
+          mkdir -p ../dist
+          go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=$VERSION" -o ../dist/fullcontrol-agent.exe .
+
+      - name: Upload the agent for signing
+        id: upload-agent
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-unsigned
+          path: dist/fullcontrol-agent.exe
+          retention-days: 7
+
+      - name: Sign the agent (SignPath)
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: fullcontrol
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: agent-exe
+          github-artifact-id: ${{ steps.upload-agent.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed-agent
+
+      - name: Use the signed agent
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        shell: pwsh
+        run: Copy-Item dist/signed-agent/fullcontrol-agent.exe dist/fullcontrol-agent.exe -Force
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=$env:FILE_VERSION" agent\installer\fullcontrol.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist
+
+      - name: Upload the installer for signing
+        id: upload-installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-unsigned
+          path: dist/FullControl-agent-Setup-*.exe
+          retention-days: 7
+
+      - name: Sign the installer (SignPath)
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: fullcontrol
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: agent-installer
+          github-artifact-id: ${{ steps.upload-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed-installer
+
+      - name: Check the signature, and name the installer
+        shell: pwsh
+        run: |
+          $setup = "FullControl-agent-Setup-$env:FILE_VERSION.exe"
+          $final = "dist\FullControl-agent-Setup-$env:VERSION.exe"
+          if ($env:SIGNPATH_API_TOKEN) {
+            Copy-Item "dist\signed-installer\$setup" $final -Force
+            $sig = Get-AuthenticodeSignature $final
+            Write-Host "Signature: $($sig.Status) by $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { throw "The installer is not validly signed: $($sig.Status)" }
+          } else {
+            Write-Host "No SignPath token: the installer is NOT signed."
+            if ($setup -ne "FullControl-agent-Setup-$env:VERSION.exe") { Copy-Item "dist\$setup" $final -Force }
+          }
+          (Get-FileHash $final -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $final -Leaf) | Set-Content -Encoding ascii "$final.sha256"
+          Get-Content "$final.sha256"
+
+      - name: Keep the installer for the release job
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: |
+            dist/FullControl-agent-Setup-${{ env.VERSION }}.exe
+            dist/FullControl-agent-Setup-${{ env.VERSION }}.exe.sha256
+
   release:
+    needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -75,16 +197,11 @@ jobs:
       - name: Lint and build the release APK
         run: ./gradlew --no-daemon lint assembleRelease
 
-      - uses: actions/setup-go@v6
+      - name: Get the Windows installer
+        uses: actions/download-artifact@v5
         with:
-          go-version-file: agent/go.mod
-
-      - name: Build the Windows agent
-        run: |
-          mkdir -p dist
-          cd agent
-          GOOS=windows GOARCH=amd64 go vet ./...
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=$VERSION" -o "../dist/FullControl-agent-$VERSION.exe" .
+          name: installer
+          path: dist
 
       - name: Verify the APK is signed with the release key
         run: |
@@ -99,7 +216,7 @@ jobs:
       - name: Name the APK and write its checksum
         run: |
           cp app/build/outputs/apk/release/app-release.apk "dist/$APP-$VERSION.apk"
-          (cd dist && sha256sum "$APP-$VERSION.apk" > "$APP-$VERSION.apk.sha256" && sha256sum "$APP-agent-$VERSION.exe" > "$APP-agent-$VERSION.exe.sha256")
+          (cd dist && sha256sum "$APP-$VERSION.apk" > "$APP-$VERSION.apk.sha256")
           cat "dist/$APP-$VERSION.apk.sha256"
 
       - name: Create the GitHub release
@@ -111,7 +228,9 @@ jobs:
           ## Install
 
           1. Download **\`$APP-$VERSION.apk\`** below on your Android phone (Android 10 or newer) and open it.
-          2. Download **\`$APP-agent-$VERSION.exe\`** on your Windows PC and run it. It prints a token and a certificate fingerprint.
+          2. Download **\`$APP-agent-Setup-$VERSION.exe\`** on your Windows PC and run it. It installs the agent as a Windows service that starts with the PC and shows a QR code. In the phone app choose Add a PC, then Scan QR code.
+
+          Windows SmartScreen may warn that the publisher is unknown if the installer is not code-signed yet: choose "More info", then "Run anyway".
 
           Full steps are in the README. This APK is signed with FullControl's own key: if a Google Play version is available, uninstall this one before installing it.
 
@@ -126,4 +245,4 @@ jobs:
           gh release create "$TAG" $flags --verify-tag --title "$APP $VERSION" \
             --notes-file notes.md --generate-notes \
             "dist/$APP-$VERSION.apk" "dist/$APP-$VERSION.apk.sha256" \
-            "dist/$APP-agent-$VERSION.exe" "dist/$APP-agent-$VERSION.exe.sha256"
+            "dist/$APP-agent-Setup-$VERSION.exe" "dist/$APP-agent-Setup-$VERSION.exe.sha256"

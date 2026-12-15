@@ -27,6 +27,8 @@ var (
 var (
 	consoleOut io.Writer = io.Discard
 	hasConsole bool
+	// quiet is set by -quiet (used by the installer): no dialogs, no pairing window. Terminal output is unaffected.
+	quiet bool
 )
 
 // attachConsole lets a program built for the Windows GUI subsystem (no console window of its own) still print into the
@@ -63,6 +65,9 @@ func messageBox(title, text string, flags uintptr) uintptr {
 func report(title, text string, failed bool) {
 	if hasConsole {
 		fmt.Fprintln(consoleOut, text)
+		return
+	}
+	if quiet {
 		return
 	}
 	icon := uintptr(0x40) // information
@@ -114,6 +119,9 @@ func localAddresses() []string {
 // block characters; otherwise (double-clicked) it opens a window with the QR code. The window deliberately doesn't show
 // the token as text: it is scanned, not typed.
 func showPairing(headline, token, fingerprint string, port int) error {
+	if quiet && !hasConsole {
+		return nil
+	}
 	name, _ := os.Hostname()
 	hosts := localAddresses()
 	matrix, err := qrMatrix(pairingCode(hosts, port, token, fingerprint))
@@ -135,6 +143,7 @@ func runCommand(name string, args []string) int {
 	flags.SetOutput(consoleOut)
 	port := flags.Int("port", 0, "port the agent listens on (default 8443, or what is already installed)")
 	purge := flags.Bool("purge", false, "uninstall: also delete the token and certificate")
+	flags.BoolVar(&quiet, "quiet", false, "show no dialogs or windows (for installers)")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}

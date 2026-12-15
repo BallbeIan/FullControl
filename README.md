@@ -2,38 +2,67 @@
 
 Control your Windows PCs from your Android phone, over your local network or Tailscale.
 
-**Status: early development (0.8).** For a Windows PC running the agent, the app can **lock, sleep, restart and shut it down**, **run
-commands** and show its output, and show a **live view of the screen** you can tap to click, scroll and type on. Media
-and volume is not built yet. The agent is Windows only. Install it only on PCs you own: anyone holding its token has full control of the PC.
+<p align="center"><img src="docs/images/icon.png" width="128" alt="FullControl icon"></p>
+
+**FullControl** lets you control your Windows PCs from your Android phone: **lock, sleep, restart and shut them down**,
+**run commands** and read their output, and open a **live view of the screen** that you can tap to click, scroll and type
+on. It works over your local network or [Tailscale](https://tailscale.com), with no account and no server in between.
+
+The Windows part is a small service that starts with the PC (even before anyone signs in), so a PC is reachable whenever it
+is on and online. Every request is encrypted (TLS 1.3) and needs the PC's secret token; the phone pins the PC's certificate.
+Install the agent only on PCs you own: anyone holding a PC's token has full control of that PC.
 
 ## Install
 
 Get the files from the [latest release](../../releases/latest):
 
 1. **Phone:** download `FullControl-<version>.apk` on your Android phone (Android 10 or newer) and open it.
-2. **Windows PC:** download `FullControl-agent-<version>.exe` and double-click it. Choose Yes to **install** it: it
-   becomes a Windows service that starts when the PC boots, even before anyone signs in, and shows a **QR code**.
-   In the phone app choose Add a PC, then Scan QR code: the PC is added with nothing to type. (Choose No to just run it
-   once.) Windows SmartScreen may warn
-   that the publisher is unknown, because the file is not code-signed: choose "More info", then "Run anyway".
-   To show the QR code again or remove the agent, run the .exe again, or from an administrator terminal:
-   `fullcontrol-agent.exe pair` / `status` / `uninstall`. The QR code contains the PC's secret token, so only show it to
-   your own phone. The phone uses the camera only to scan it, and keeps no pictures.
+2. **Windows PC (10 or 11, 64-bit):** download `FullControl-agent-Setup-<version>.exe` and run it. It installs the agent as a
+   Windows service that starts when the PC boots, adds a Start menu entry **FullControl pairing code**, and shows a **QR code**.
+3. **Pair:** in the phone app choose **Add a PC**, then **Scan QR code**. The PC is added with nothing to type. To show the
+   code again later, open **FullControl pairing code** from the Start menu. It contains the PC's secret token, so only show it
+   to your own phone. The camera is used only for this scan, and no pictures are kept.
 
-Reach your PCs from anywhere by installing [Tailscale](https://tailscale.com) on the PC and the phone: it also starts
-at boot, and the agent only accepts connections from your local network and Tailscale. A PC that is asleep or off
-cannot be reached.
+To remove the agent, uninstall **FullControl agent** in Windows Settings, Apps. That also deletes its token, so phones that were
+paired with it stop working. To reach your PCs away from home, install [Tailscale](https://tailscale.com) on the PC and the phone;
+the agent accepts connections only from your local network and Tailscale. A PC that is asleep or off cannot be reached.
 
 Each file has a matching `.sha256` checksum. The APK is signed with FullControl's own key (certificate SHA-256
 `2ec1a2c812d25a70987ff559122de886402f0e8bbd319aefa04079431e0b057c`). If a Google Play version becomes available,
 uninstall this one before installing it, because Play signs with a different key.
 
+### Windows SmartScreen
+
+Until the installer is code-signed (see [Code signing policy](#code-signing-policy)), Windows SmartScreen may say the publisher
+is unknown. Choose **More info**, then **Run anyway**, and compare the file's SHA-256 with the `.sha256` file on the release.
+
+## Not done yet
+
+- Real hardware testing so far is limited to Windows build machines in CI; please report problems with specific hardware
+  (multiple monitors, high-DPI screens, the sign-in screen) as issues.
+- Media keys and volume, Wake-on-LAN, and a log of remote actions on the PC.
+- The agent shows the main monitor only, and cannot send input to UAC prompts.
+
+## Code signing policy
+
+Free code signing for the Windows installer and program is provided by [SignPath.io](https://signpath.io), with the certificate
+from the [SignPath Foundation](https://signpath.org), once the project's application is approved. Until then releases are
+unsigned. Signed releases are built only by the GitHub Actions workflow in this repository from a tagged commit
+(`.github/workflows/release.yml`); each signing request is approved by the maintainer.
+
+- **Maintainer, committer and approver:** quietloop (GitHub: BallbeIan).
+- **Privacy:** see [docs/PRIVACY.md](docs/PRIVACY.md). FullControl sends no data to quietloop or anyone else.
+
 ## Building from source
 
 - **Android app:** copy `keystore.properties.example` to `keystore.properties` and fill it in (optional: without it the
   release build uses the debug key), then `./gradlew assembleRelease`. Needs JDK 17 and the Android SDK.
-- **Windows agent:** see [agent/README.md](agent/README.md). Needs Go.
+- **Windows agent and installer:** see [agent/README.md](agent/README.md). Needs Go (and Inno Setup for the installer).
 
 ## Privacy
 
-FullControl has no accounts, ads or analytics. The app talks only to the PCs you add, directly over your own network.
+FullControl has no accounts, ads or analytics. The app talks only to the PCs you add, directly over your own network. Full policy: [docs/PRIVACY.md](docs/PRIVACY.md).
+
+## Licence
+
+[MIT](LICENSE), copyright quietloop. Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).

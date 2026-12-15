@@ -140,3 +140,90 @@ jobs:
         env:
           FC_AGENT_BIN: ${{ runner.temp }}\fc-agent.exe
         run: .\gradlew.bat --no-daemon testDebugUnitTest --tests "*AgentClientTest*"
+
+  # The Windows installer, used the way a person would: install it, check it really set the agent up and the agent works,
+  # reinstall over it (an update), then uninstall and check nothing is left.
+  installer-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: agent/go.mod
+      - name: Build the agent and the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go install github.com/tc-hib/go-winres@latest
+          Push-Location agent
+          & "$(go env GOPATH)\bin\go-winres.exe" make --product-version=9.9 --file-version=9.9
+          New-Item -ItemType Directory -Force ..\dist | Out-Null
+          go build -ldflags "-H=windowsgui -X main.version=9.9" -o ..\dist\fullcontrol-agent.exe .
+          Pop-Location
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc /DAppVersion=9.9 agent\installer\fullcontrol.iss
+          if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
+          Get-ChildItem dist | Format-Table Name, Length
+      - name: Install, use, update, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $setup = (Resolve-Path dist\FullControl-agent-Setup-9.9.exe).Path
+          $failures = @()
+          function Fail($m) { Write-Host "FAILED: $m"; $script:failures += $m }
+          function WaitForPort($port) {
+            foreach ($i in 1..40) {
+              if ((Test-NetConnection -ComputerName localhost -Port $port -WarningAction SilentlyContinue).TcpTestSucceeded) { return $true }
+              Start-Sleep -Seconds 1
+            }
+            return $false
+          }
+          function RunSetup($arguments) {
+            $p = Start-Process $setup -ArgumentList $arguments -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Fail "setup $arguments exited with $($p.ExitCode)" }
+          }
+          $dir = "$env:ProgramData\FullControl"
+          $app = "$env:ProgramFiles\FullControl"
+
+          RunSetup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$env:RUNNER_TEMP\setup.log"
+          Get-Content "$env:RUNNER_TEMP\setup.log" -ErrorAction SilentlyContinue | Select-Object -Last 25 | Write-Host
+          if (-not (Test-Path "$app\fullcontrol-agent.exe")) { Fail 'program not installed' }
+          if (-not (Test-Path "$app\unins000.exe")) { Fail 'no uninstaller' }
+          if ((sc.exe query FullControlAgent | Out-String) -notmatch 'RUNNING') { Fail 'service is not running after setup' }
+          if ((sc.exe qc FullControlAgent | Out-String) -notmatch 'AUTO_START') { Fail 'service does not start at boot' }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\FullControl pairing code.lnk")) { Fail 'no Start menu entry for the pairing code' }
+          $uninstallKey = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+            Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -like 'FullControl agent*' }
+          if (-not $uninstallKey) { Fail 'not listed in Apps and features' }
+          else { $i = Get-ItemProperty $uninstallKey.PSPath; Write-Host "Apps and features: $($i.DisplayName) $($i.DisplayVersion) by $($i.Publisher)"; if ($i.Publisher -ne 'quietloop') { Fail 'publisher should be quietloop' } }
+          $info = (Get-Item "$app\fullcontrol-agent.exe").VersionInfo
+          Write-Host "Program properties: $($info.ProductName) $($info.ProductVersion), $($info.CompanyName), $($info.LegalCopyright)"
+          if ($info.CompanyName -ne 'quietloop' -or $info.ProductName -ne 'FullControl') { Fail 'program properties are missing' }
+          if (-not (WaitForPort 8443)) { Fail 'agent is not listening on 8443' }
+          $token = (Get-Content "$dir\token.txt").Trim()
+          $reply = curl.exe -sk -H "Authorization: Bearer $token" https://localhost:8443/info
+          Write-Host "info: $reply"
+          if ($reply -notmatch '"agentVersion":"9.9"') { Fail 'agent did not answer /info as version 9.9' }
+          if ((curl.exe -sk -o NUL -w "%{http_code}" https://localhost:8443/info) -ne '401') { Fail 'request without the token was not refused' }
+
+          $tokenBefore = $token
+          RunSetup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"   # an update over the running installation
+          if ((sc.exe query FullControlAgent | Out-String) -notmatch 'RUNNING') { Fail 'service is not running after the update' }
+          if (-not (WaitForPort 8443)) { Fail 'agent is not listening after the update' }
+          if ((Get-Content "$dir\token.txt").Trim() -ne $tokenBefore) { Fail 'the update changed the token, so phones would lose their pairing' }
+
+          $u = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          Write-Host "uninstaller exit code $($u.ExitCode)"
+          Start-Sleep -Seconds 3
+          sc.exe query FullControlAgent 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { Fail 'service still exists after uninstall' }
+          netsh advfirewall firewall show rule name=FullControlAgent 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { Fail 'firewall rule still exists after uninstall' }
+          if (Test-Path "$app\fullcontrol-agent.exe") { Fail 'program file left behind' }
+          if (Test-Path $dir) { Fail 'token and certificate left behind' }
+          if (Get-Process fullcontrol-agent -ErrorAction SilentlyContinue) { Fail 'agent still running after uninstall' }
+          if ($failures.Count -gt 0) { Write-Host "`n$($failures.Count) problem(s):"; $failures | ForEach-Object { Write-Host " - $_" }; exit 1 }
+          exit 0

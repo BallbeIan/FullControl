@@ -11,14 +11,25 @@ requests carrying a secret the service generates at start and keeps in a folder 
 
 ```
 cd agent
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=0.8" -o dist/fullcontrol-agent.exe .
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=1.0" -o dist/fullcontrol-agent.exe .
 ```
 
-## Install as a service
+## Installer (what users get)
+
+`agent/installer/fullcontrol.iss` (Inno Setup) packages the program as `FullControl-agent-Setup-<version>.exe`: installs to
+`C:\Program Files\FullControl`, runs `fullcontrol-agent.exe install -quiet` (service, firewall rule, token), adds Start menu
+entries (**FullControl pairing code**, uninstall), lists the app in Windows Settings > Apps, and offers to show the pairing QR
+code at the end. Uninstalling runs `uninstall -purge -quiet`. Running the installer again over an installed copy updates it and
+keeps the token, so phones stay paired. The program carries the icon, publisher and version (made by `go-winres` from
+`agent/winres/`, run before `go build`); the release workflow builds, signs (SignPath, when configured) and publishes it.
+Build by hand on Windows: `go install github.com/tc-hib/go-winres@latest`, `go-winres make --product-version=1.0 --file-version=1.0`,
+build the exe into `dist\fullcontrol-agent.exe`, then `iscc /DAppVersion=1.0 agent\installer\fullcontrol.iss`.
+
+## Install as a service (without the installer)
 
 Double-click the .exe and choose Yes, or from an administrator terminal:
 
-- `fullcontrol-agent.exe install [-port 8443]` copies itself to `C:\Program Files\FullControl`, creates the token and
+- `fullcontrol-agent.exe install [-port 8443] [-quiet]` copies itself to `C:\Program Files\FullControl`, creates the token and
   certificate in `C:\ProgramData\FullControl` (SYSTEM and administrators only), adds a firewall rule that allows only the
   local subnet and Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), registers the `FullControlAgent` service (automatic
   start, restarts itself after a crash) and starts it. Running it again updates in place and keeps the pairing.
