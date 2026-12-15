@@ -40,6 +40,7 @@ Source: "..\..\dist\fullcontrol-agent.exe"; DestDir: "{app}"; Flags: ignoreversi
 
 [Icons]
 Name: "{autoprograms}\FullControl pairing code"; Filename: "{app}\fullcontrol-agent.exe"; Parameters: "pair"; Comment: "Show the QR code that adds this PC to the FullControl phone app"
+Name: "{autoprograms}\Check for FullControl updates"; Filename: "{app}\fullcontrol-agent.exe"; Parameters: "update"; Comment: "Look for a newer version of the FullControl agent and install it"
 Name: "{autoprograms}\Uninstall FullControl agent"; Filename: "{uninstallexe}"
 
 [Run]

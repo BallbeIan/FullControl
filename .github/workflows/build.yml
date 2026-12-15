@@ -278,3 +278,54 @@ jobs:
           if (Get-Process fullcontrol-agent -ErrorAction SilentlyContinue) { Fail 'agent still running after uninstall' }
           if ($failures.Count -gt 0) { Write-Host "`n$($failures.Count) problem(s):"; $failures | ForEach-Object { Write-Host " - $_" }; exit 1 }
           exit 0
+      # The update function against the real GitHub releases: install an old version (1.0), ask whether there is something
+      # newer, update, and check the installed agent really became the latest release, with its pairing (token) kept.
+      - name: Update from the real releases
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $failures = @()
+          function Fail($m) { Write-Host "FAILED: $m"; $script:failures += $m }
+          Push-Location agent
+          go build -ldflags "-H=windowsgui -X main.version=1.0" -o ..\dist\fullcontrol-agent.exe .
+          Pop-Location
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc /DAppVersion=1.0 agent\installer\fullcontrol.iss | Out-Null
+          $old = (Resolve-Path dist\FullControl-agent-Setup-1.0.exe).Path
+          $r = Invoke-WebRequest -Uri https://github.com/BallbeIan/FullControl/releases/latest -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue
+          $latest = (($r.Headers.Location | Select-Object -First 1) -split '/')[-1].TrimStart('v')
+          Write-Host "latest published release: $latest"
+          if ($latest -notmatch '^\d+(\.\d+)*$') { throw "could not find the latest release ($latest)" }
+
+          Start-Process $old -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          $exe = "$env:ProgramFiles\FullControl\fullcontrol-agent.exe"
+          function Agent($arguments) {
+            $out = Join-Path $env:RUNNER_TEMP 'update-out.txt'
+            $p = Start-Process $exe -ArgumentList $arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out
+            $text = (Get-Content $out -Raw)
+            Write-Host "[$arguments] exit $($p.ExitCode): $text"
+            return $text
+          }
+          function Version() { try { (curl.exe -sk -H "Authorization: Bearer $token" https://localhost:8443/info | ConvertFrom-Json).agentVersion } catch { $null } }
+          Start-Sleep -Seconds 3
+          $token = (Get-Content "$env:ProgramData\FullControl\token.txt").Trim()
+          if ((Version) -ne '1.0') { Fail "the old version did not start as 1.0 (got $(Version))" }
+
+          $check = Agent 'update -check'
+          if ($check -notmatch "FullControl agent $([regex]::Escape($latest)) is available") { Fail "update -check did not report $latest as available" }
+
+          $null = Agent 'update -yes'
+          $deadline = (Get-Date).AddMinutes(4); $now = $null
+          while ((Get-Date) -lt $deadline) { $now = Version; if ($now -eq $latest) { break }; Start-Sleep -Seconds 3 }
+          Write-Host "agent version after the update: $now"
+          if ($now -ne $latest) { Fail "the agent did not become $latest after update (is $now)" }
+          if ((Get-Content "$env:ProgramData\FullControl\token.txt").Trim() -ne $token) { Fail 'the update changed the token' }
+          if ((sc.exe query FullControlAgent | Out-String) -notmatch 'RUNNING') { Fail 'service is not running after the update' }
+          $again = Agent 'update -check'
+          if ($again -notmatch 'up to date') { Fail 'after updating it should say it is up to date' }
+
+          $u = Start-Process "$env:ProgramFiles\FullControl\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($failures.Count -gt 0) { Write-Host "`n$($failures.Count) problem(s):"; $failures | ForEach-Object { Write-Host " - $_" }; exit 1 }
+          exit 0

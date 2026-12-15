@@ -11,7 +11,7 @@ requests carrying a secret the service generates at start and keeps in a folder 
 
 ```
 cd agent
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=1.3" -o dist/fullcontrol-agent.exe .
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=1.4" -o dist/fullcontrol-agent.exe .
 ```
 
 ## Installer (what users get)
@@ -42,6 +42,18 @@ Double-click the .exe and choose Yes, or from an administrator terminal:
 
 CI runs this whole cycle on a Windows runner and checks that commands run as SYSTEM and the screen comes back through
 the helper. Not yet tried: the lock/sign-in screen, fast user switching, and multiple monitors.
+
+## Updating
+
+`fullcontrol-agent.exe update` (Start menu: **Check for FullControl updates**) asks github.com which release is the newest
+non-pre-release (where `.../releases/latest` redirects), and if it is newer than this agent asks "Install it now?". On yes it
+asks for administrator permission, downloads `FullControl-agent-Setup-<version>.exe` and its `.sha256` from that release over
+HTTPS, checks the checksum, and runs the installer detached with a progress window; the installer stops the service, replaces
+the program, starts it again, and keeps the token so paired phones stay paired. `-check` only reports; `-yes` skips the question.
+Safety: only this repository's releases, HTTPS only (redirects to non-HTTPS are refused), size limits, checksum must match, a
+person confirms. The checksum is published next to the installer, so it catches a bad download but not a tampered release: once
+this installation is code-signed, an update that is not validly signed is refused (`update_windows.go`). CI runs the whole
+cycle against the real releases (install 1.0, update to the latest, check version and token).
 
 ## Run in the foreground
 

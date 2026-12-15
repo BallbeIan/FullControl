@@ -144,6 +144,8 @@ func runCommand(name string, args []string) int {
 	port := flags.Int("port", 0, "port the agent listens on (default 8443, or what is already installed)")
 	purge := flags.Bool("purge", false, "uninstall: also delete the token and certificate")
 	flags.BoolVar(&quiet, "quiet", false, "show no dialogs or windows (for installers)")
+	checkOnly := flags.Bool("check", false, "update: only say whether a newer version exists")
+	assumeYes := flags.Bool("yes", false, "update: install without asking")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -155,8 +157,10 @@ func runCommand(name string, args []string) int {
 		err = uninstall(*purge)
 	case "status", "pair":
 		err = status(*port)
+	case "update":
+		err = update(updateOptions{checkOnly: *checkOnly, assumeYes: *assumeYes})
 	default:
-		report("FullControl agent", "Usage: fullcontrol-agent [-port N] [-dry-run]\n       fullcontrol-agent install | uninstall [-purge] | status | pair", true)
+		report("FullControl agent", "Usage: fullcontrol-agent [-port N] [-dry-run]\n       fullcontrol-agent install | uninstall [-purge] | status | pair | update [-check] [-yes]", true)
 		return 2
 	}
 	if err != nil {

@@ -23,7 +23,7 @@ Get the files from the [latest release](../../releases/latest):
    code again later, open **FullControl pairing code** from the Start menu. It contains the PC's secret token, so only show it
    to your own phone. The camera is used only for this scan, and no pictures are kept.
 
-To remove the agent, uninstall **FullControl agent** in Windows Settings, Apps. That also deletes its token, so phones that were
+To update the agent later, open **Check for FullControl updates** from the Start menu (it asks before installing, and your phone stays paired). To remove the agent, uninstall **FullControl agent** in Windows Settings, Apps. That also deletes its token, so phones that were
 paired with it stop working. To reach your PCs away from home, install [Tailscale](https://tailscale.com) on the PC and the phone;
 the agent accepts connections only from your local network and Tailscale. A PC that is asleep or off cannot be reached.
 
