@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.PaddingValues
@@ -121,6 +123,11 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
     var problem by remember { mutableStateOf<String?>(null) }
     var stats by remember { mutableStateOf("Waiting for pictures…") }
     var reaction by remember { mutableStateOf("Tap the screen to measure the delay") }
+    val shownBitmap = remember { arrayOfNulls<android.graphics.Bitmap>(1) }
+    var version by remember { mutableIntStateOf(0) } // bumped when the shared bitmap was drawn on, so the screen redraws
+    val lastChangeAt = remember { java.util.concurrent.atomic.AtomicLong(0) }
+    val settleTapAt = remember { java.util.concurrent.atomic.AtomicLong(0) }
+    var firstMs by remember { mutableStateOf<Long?>(null) }
     val tapAt = remember { java.util.concurrent.atomic.AtomicLong(0) } // when the last tap was made, until a picture answers it
     val ackInfo = remember { arrayOfNulls<AgentClient.ScreenStream>(1) }
     var link by remember { mutableStateOf("Testing the connection…") }
@@ -130,11 +137,24 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
         link = "Testing the connection…"
         link = try {
             val r = vm.linkTest(pc)
-            "Network: delay %d ms · plain download %.1f Mbit/s (%d KB in %.1f s)".format(r.pingMs, r.megabitsPerSecond, r.downloadKilobytes, r.downloadMs / 1000.0)
+            "Network: delay %d ms · download %.1f Mbit/s (%d KB), %.1f Mbit/s over a longer one (%d MB)".format(
+                r.pingMs, r.megabitsPerSecond, r.downloadKilobytes, r.bigMegabitsPerSecond, r.bigKilobytes / 1024,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: AgentError) {
             "Network test failed: ${e.message}"
+        }
+    }
+    // After a tap: the first picture that changed, and when the screen stopped changing (nothing new for 350 ms).
+    LaunchedEffect(pc.id) {
+        while (true) {
+            delay(100)
+            val tapped = settleTapAt.get()
+            val changed = lastChangeAt.get()
+            if (tapped != 0L && changed > tapped && SystemClock.elapsedRealtime() - changed > 350 && settleTapAt.compareAndSet(tapped, 0)) {
+                reaction = "Last tap: first change after ${firstMs ?: "?"} ms · settled after ${changed - tapped} ms"
+            }
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -157,15 +177,22 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                         val bytes = picture.bytes
                         counted++
                         countedBytes += bytes.size
-                        val bitmap = withContext(Dispatchers.Default) { assembler.apply(bytes) }
+                        val changed = withContext(Dispatchers.Default) { assembler.apply(bytes) }
                         val now = SystemClock.elapsedRealtime()
-                        if (bitmap != null) {
+                        if (changed) {
                             updates++
-                            frame = bitmap.asImageBitmap()
+                            val shared = assembler.bitmap
+                            if (shared !== shownBitmap[0]) { // a whole new picture arrives as a new bitmap object
+                                shownBitmap[0] = shared
+                                frame = shared?.asImageBitmap()
+                            }
+                            version++
                             problem = null
+                            lastChangeAt.set(now)
                             val tapped = tapAt.get()
                             if (tapped != 0L && now - tapped > 20 && tapAt.compareAndSet(tapped, 0)) {
-                                reaction = "Last tap → changed picture: ${now - tapped} ms"
+                                firstMs = now - tapped
+                                reaction = "Last tap: first change after ${now - tapped} ms · waiting for it to settle…"
                             }
                         }
                         if (now - since >= 1000) {
@@ -216,12 +243,14 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
     }
     val step = with(LocalDensity.current) { 36.dp.toPx() }
     Box {
-        Image(
-            picture, contentDescription = "The PC's screen", contentScale = ContentScale.FillBounds,
+        // Drawn by hand: partial updates change the one bitmap in place, and reading `version` here makes this redraw when they do.
+        Box(
             modifier = Modifier.padding(horizontal = 8.dp).aspectRatio(picture.width.toFloat() / picture.height)
                 .clip(RoundedCornerShape(8.dp))
+                .semantics { contentDescription = "The PC's screen" }
                 .drawWithContent {
-                    drawContent()
+                    if (version < 0) return@drawWithContent // only reads the state, so that a change redraws
+                    drawImage(picture, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
                     if (ring.value < 1f) {
                         drawCircle(
                             Color.White.copy(alpha = 0.8f * (1f - ring.value)),
@@ -237,6 +266,8 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                             showRing(it)
                             onTapped()
                             tapAt.set(SystemClock.elapsedRealtime())
+                            settleTapAt.set(tapAt.get())
+                            firstMs = null
                             vm.sendInput(pc, click(it, size))
                         },
                         onLongPress = {

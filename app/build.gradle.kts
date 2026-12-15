@@ -20,8 +20,8 @@ android {
         applicationId = "app.fullcontrol"
         minSdk = 29
         targetSdk = 36
-        versionCode = 16
-        versionName = "1.7"
+        versionCode = 17
+        versionName = "1.8"
     }
 
     signingConfigs {

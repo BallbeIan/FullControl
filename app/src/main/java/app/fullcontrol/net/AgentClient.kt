@@ -214,8 +214,10 @@ class AgentClient(private val timeoutMs: Int = 4000) {
     }
 
     /** What [linkTest] found out about the network between the phone and the PC. */
-    class LinkTest(val pingMs: Long, val downloadKilobytes: Int, val downloadMs: Long) {
+    class LinkTest(val pingMs: Long, val downloadKilobytes: Int, val downloadMs: Long, val bigKilobytes: Int = 0, val bigMs: Long = 0) {
         val megabitsPerSecond: Double get() = downloadKilobytes * 1024.0 * 8 / 1_000_000 / (downloadMs.coerceAtLeast(1) / 1000.0)
+        /** A longer download, which gets past TCP's slow start and so is closer to what a running stream can use. */
+        val bigMegabitsPerSecond: Double get() = bigKilobytes * 1024.0 * 8 / 1_000_000 / (bigMs.coerceAtLeast(1) / 1000.0)
     }
 
     /**
@@ -223,7 +225,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
      * picture stream uses. If the download is slow, the network is the problem; if it is fast but the stream is slow, the
      * stream is.
      */
-    fun linkTest(pc: Pc, kilobytes: Int = 256): LinkTest {
+    fun linkTest(pc: Pc, kilobytes: Int = 256, bigKilobytes: Int = BIG_TEST_KB): LinkTest {
         val pings = (1..5).map {
             val started = System.nanoTime()
             call(pc, "GET", "/ping")
@@ -234,7 +236,10 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         val took = (System.nanoTime() - started) / 1_000_000
         if (reply.code == 404) throw AgentError.Other("This PC's agent is too old for the speed test. Update it.")
         if (reply.code != 200) throw AgentError.Other("The speed test answered with error ${reply.code}")
-        return LinkTest(pings[pings.size / 2], reply.bytes.size / 1024, took)
+        val bigStarted = System.nanoTime()
+        val big = call(pc, "GET", "/speedtest?kb=$bigKilobytes", readTimeoutMs = 60_000)
+        val bigTook = (System.nanoTime() - bigStarted) / 1_000_000
+        return LinkTest(pings[pings.size / 2], reply.bytes.size / 1024, took, if (big.code == 200) big.bytes.size / 1024 else 0, bigTook)
     }
 
     private val ackThread = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "screen-acks").apply { isDaemon = true } }
@@ -383,3 +388,4 @@ class AgentClient(private val timeoutMs: Int = 4000) {
 }
 
 private const val MAX_FRAME_BYTES = 16 * 1024 * 1024
+private const val BIG_TEST_KB = 3072

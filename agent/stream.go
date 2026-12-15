@@ -54,7 +54,7 @@ func streamHandler(src screenSource) http.Handler {
 		fps := intParam(r, "fps", 30, 1, 60)
 		var flow *streamFlow
 		if r.URL.Query().Get("ack") == "1" {
-			flow = newStreamFlow(int64(intParam(r, "window", 2, 1, 30)))
+			flow = newStreamFlow(int64(intParam(r, "window", 8, 1, 30)))
 			flow.fixed = r.URL.Query().Get("adapt") != "1" // shrinking pictures is opt-in: quality stays as asked for
 			defer flow.close()
 			w.Header().Set("X-Stream-Id", flow.id)
@@ -114,7 +114,10 @@ func streamHandler(src screenSource) http.Handler {
 				}
 				sent++
 				if flow != nil {
+					n := flow.sent.Load() + 1
+					flow.cumBytes[n%int64(len(flow.cumBytes))].Store(flow.totalBytes.Add(int64(len(jpegBytes) + 4)))
 					flow.sent.Add(1)
+					flow.unqueued(len(jpegBytes))
 				}
 			}
 		}
@@ -232,6 +235,9 @@ func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, til
 		stats.encode += time.Since(encodeStart)
 		stats.frames++
 		if tiles { // every packet matters: wait for the sender rather than replace it
+			if flow != nil {
+				flow.enqueued(len(data))
+			}
 			select {
 			case out <- data:
 			case <-ctx.Done():
@@ -239,11 +245,17 @@ func produceFrames(ctx context.Context, src screenSource, first *image.RGBA, til
 			}
 		} else {
 			// Keep only the newest picture waiting: if the previous one has not gone out yet, it is stale, so drop it.
+			if flow != nil {
+				flow.enqueued(len(data))
+			}
 			select {
 			case out <- data:
 			default:
 				select {
-				case <-out:
+				case old := <-out:
+					if flow != nil {
+						flow.unqueued(len(old))
+					}
 				default:
 				}
 				out <- data
@@ -285,12 +297,36 @@ type streamFlow struct {
 	// A phone whose acknowledgements never arrive (blocked, failing, an app bug) must not stall the stream waiting for them:
 	// if none has come within the first few seconds, flow control is dropped for this stream and TCP's own back-pressure is all
 	// that holds pictures back.
+	// How much is on its way: a big picture is the only one in flight (it would otherwise make the next one wait behind it, so the
+	// phone would show a screen that is already old), while small partial updates may go out in quick succession.
+	pending      atomic.Int64 // pictures made but not yet written (they will be in flight next)
+	pendingBytes atomic.Int64
+	totalBytes   atomic.Int64
+	cumBytes     [64]atomic.Int64 // bytes written up to and including picture n, at index n%64
+
 	began     time.Time
 	everAcked atomic.Bool
 	gaveUp    atomic.Bool
 }
 
-const ackGracePeriod = 3 * time.Second
+const (
+	ackGracePeriod = 3 * time.Second
+	// About what a 6 Mbit/s link carries in one round trip: more than this unacknowledged means pictures queue up.
+	maxUnackedBytes = 48 << 10
+)
+
+// unackedBytes is how many bytes are on their way or about to be: written but not confirmed, or made and waiting to be written.
+func (f *streamFlow) unackedBytes() int64 {
+	acked := f.acked.Load()
+	written := f.totalBytes.Load()
+	if acked > 0 {
+		written -= f.cumBytes[acked%int64(len(f.cumBytes))].Load()
+	}
+	return written + f.pendingBytes.Load()
+}
+
+func (f *streamFlow) enqueued(n int) { f.pending.Add(1); f.pendingBytes.Add(int64(n)) }
+func (f *streamFlow) unqueued(n int) { f.pending.Add(-1); f.pendingBytes.Add(-int64(n)) } // written, or dropped as stale
 
 const (
 	minLevel       = 0.12
@@ -310,7 +346,7 @@ func (f *streamFlow) observe(took time.Duration) {
 	level := f.currentLevel()
 	switch {
 	case took > tooSlow:
-		level = math.Max(minLevel, level*0.7)
+		level = math.Max(minLevel, level*math.Min(0.7, float64(tooSlow)/float64(took))) // the later it was, the harder to shrink
 		f.slow.Add(1)
 	case took < fastEnough:
 		level = math.Min(1, level+0.04)
@@ -356,7 +392,7 @@ func (f *streamFlow) waitForRoom(ctx context.Context) bool {
 			log.Printf("screen stream: the phone has not acknowledged any picture in %v, so pictures are sent without waiting for it", ackGracePeriod)
 			return true
 		}
-		if f.sent.Load()-f.acked.Load() < f.window {
+		if inFlight := f.sent.Load() - f.acked.Load() + f.pending.Load(); inFlight == 0 || (inFlight < f.window && f.unackedBytes() < maxUnackedBytes) {
 			f.progress.Store(time.Now().UnixNano())
 			return true
 		}

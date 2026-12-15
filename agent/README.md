@@ -107,7 +107,7 @@ uses to switch controls on or off.
   picture from being sent to being acknowledged, and if that is over 300 ms it makes the following ones smaller and rougher
   (width and JPEG quality, down to about half the width and quality 22), growing them back when it is under 120 ms
   (test: a 2.4 Mbit/s link gave pictures averaging 1.4 s old at full size, 0.3 s adapted). Shrinking is off unless a client asks for `adapt=1` (the phone app does not: quality stays as chosen), `window=N`
-  sets how many pictures may be unacknowledged (default 2). Older apps
+  sets how many pictures may be unacknowledged (default 8; in addition no more than about 48 KB may be unacknowledged, so a big picture is the only one in flight and the phone never shows a screen that is already old). Older apps
   (1.0) ask for `/screen` one picture at a time; app 1.1 falls back to that for agents without `/screen/stream`.
 - `POST /input` takes one event as JSON: `{"type":"click","x":0.5,"y":0.5,"button":"left","double":false}` (x, y are
   fractions of the screen), `move`, `{"type":"scroll","dy":3}` (positive scrolls down), `{"type":"text","text":"hello"}`,

@@ -39,29 +39,32 @@ object FrameProtocol {
     }
 }
 
-/** Keeps the picture of the PC's screen up to date from the stream's messages. Not thread-safe: use from one coroutine. */
+/**
+ * Keeps the picture of the PC's screen up to date from the stream's messages. Not thread-safe: use from one coroutine.
+ * The picture is one bitmap that partial updates are drawn onto, so nothing is copied per message; whoever shows [bitmap]
+ * must redraw when [apply] says it changed.
+ */
 class FrameAssembler {
-    private var canvas: Bitmap? = null
+    /** The current picture. A whole new picture replaces this object; partial updates change it in place. */
+    var bitmap: Bitmap? = null
+        private set
 
-    /** Applies one message. Returns a picture to show, or null if nothing changed (or the message could not be used). */
-    fun apply(message: ByteArray): Bitmap? {
+    /** Applies one message. Returns true if the picture changed (false for a heartbeat or an unusable message). */
+    fun apply(message: ByteArray): Boolean {
         if (!FrameProtocol.isTilePacket(message)) {
-            val whole = BitmapFactory.decodeByteArray(message, 0, message.size, BitmapFactory.Options().apply { inMutable = true }) ?: return null
-            canvas = whole
-            return snapshot(whole)
+            val whole = BitmapFactory.decodeByteArray(message, 0, message.size, BitmapFactory.Options().apply { inMutable = true }) ?: return false
+            bitmap = whole
+            return true
         }
-        val packet = FrameProtocol.parse(message) ?: return null
-        val target = canvas ?: return null // rectangles with no picture to put them on: wait for the next whole picture
-        if (target.width != packet.width || target.height != packet.height || packet.tiles.isEmpty()) return null
+        val packet = FrameProtocol.parse(message) ?: return false
+        val target = bitmap ?: return false // rectangles with no picture to put them on: wait for the next whole picture
+        if (target.width != packet.width || target.height != packet.height || packet.tiles.isEmpty()) return false
         val drawing = Canvas(target)
         for (t in packet.tiles) {
             val piece = BitmapFactory.decodeByteArray(message, t.offset, t.length) ?: continue
             drawing.drawBitmap(piece, t.x.toFloat(), t.y.toFloat(), null)
             piece.recycle()
         }
-        return snapshot(target)
+        return true
     }
-
-    // The canvas keeps being drawn on, so what the screen shows must be a copy.
-    private fun snapshot(b: Bitmap): Bitmap = b.copy(Bitmap.Config.ARGB_8888, false)
 }
