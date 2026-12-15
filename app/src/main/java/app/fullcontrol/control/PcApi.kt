@@ -20,16 +20,6 @@ enum class PowerAction(val label: String, val doing: String) {
     Shutdown("Shut down", "Shutting down"),
 }
 
-enum class MediaKey { PlayPause, Next, Previous, Mute }
-
-data class MediaState(
-    val title: String?,
-    val artist: String?,
-    val playing: Boolean,
-    val volume: Int,
-    val muted: Boolean,
-)
-
 data class CommandResult(val output: String, val exitCode: Int)
 
 /** One thing done to the PC's screen. Positions are fractions (0 to 1) of the screen, so resolution doesn't matter. */
@@ -43,7 +33,7 @@ sealed interface InputEvent {
 }
 
 /** The groups of things a PC can be asked to do. An agent lists the ones it supports in `/info`. */
-enum class Feature(val id: String) { Power("power"), Media("media"), Commands("commands"), Screen("screen") }
+enum class Feature(val id: String) { Power("power"), Commands("commands"), Screen("screen") }
 
 /**
  * Everything the app can ask a PC to do. [AgentPcApi] talks to the PC's agent for what it reports it can do;
@@ -54,9 +44,6 @@ interface PcApi {
     fun supports(feature: Feature): Boolean
 
     suspend fun power(action: PowerAction)
-    suspend fun media(): MediaState
-    suspend fun mediaKey(key: MediaKey): MediaState
-    suspend fun setVolume(percent: Int): MediaState
     suspend fun run(command: String): CommandResult
 
     /** One JPEG picture of the PC's screen, at most [width] pixels wide. */
@@ -83,9 +70,6 @@ class AgentPcApi(private val client: AgentClient, private val pc: Pc, private va
     }
 
     private fun nope(): Nothing = throw AgentError.Other("This PC's agent can't do that yet.")
-    override suspend fun media() = nope()
-    override suspend fun mediaKey(key: MediaKey) = nope()
-    override suspend fun setVolume(percent: Int) = nope()
 
     override suspend fun run(command: String): CommandResult {
         if (!supports(Feature.Commands)) nope()
@@ -145,9 +129,6 @@ object UnsupportedApi : PcApi {
     override fun supports(feature: Feature) = false
     private fun nope(): Nothing = throw AgentError.Other("This PC's agent can't do that yet.")
     override suspend fun power(action: PowerAction) = nope()
-    override suspend fun media() = nope()
-    override suspend fun mediaKey(key: MediaKey) = nope()
-    override suspend fun setVolume(percent: Int) = nope()
     override suspend fun run(command: String) = nope()
     override suspend fun screen(width: Int) = nope()
     override fun screenStream(width: Int, onOpened: (app.fullcontrol.net.AgentClient.ScreenStream) -> Unit): Flow<ByteArray> = nope()

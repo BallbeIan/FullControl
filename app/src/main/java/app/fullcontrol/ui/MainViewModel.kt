@@ -16,8 +16,6 @@ import app.fullcontrol.control.CommandResult
 import app.fullcontrol.control.AgentPcApi
 import app.fullcontrol.control.Feature
 import app.fullcontrol.control.InputEvent
-import app.fullcontrol.control.MediaKey
-import app.fullcontrol.control.MediaState
 import app.fullcontrol.control.PcApi
 import app.fullcontrol.control.PowerAction
 import app.fullcontrol.control.UnsupportedApi
@@ -185,7 +183,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun supports(pc: Pc, feature: Feature) = api(pc).supports(feature)
 
-    val media = mutableStateMapOf<String, MediaState>()
 
     /** Runs a control request, turning a failure into a message instead of a crash. */
     private fun control(pc: Pc, block: suspend (PcApi) -> Unit) {
@@ -256,9 +253,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadMedia(pc: Pc) = control(pc) { media[pc.id] = it.media() }
-    fun mediaKey(pc: Pc, key: MediaKey) = control(pc) { media[pc.id] = it.mediaKey(key) }
-    fun setVolume(pc: Pc, percent: Int) = control(pc) { media[pc.id] = it.setVolume(percent) }
 
     // ---- Commands ----
 
@@ -312,7 +306,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun remove(pc: Pc) {
         pcs = pcs.filterNot { it.id == pc.id }
         status.remove(pc.id)
-        media.remove(pc.id)
         history.remove(pc.id)
         store.save(pcs)
     }

@@ -85,4 +85,28 @@ class ScreenshotTest {
         compose.onNodeWithText("Details").performClick()
         shot("speed-panel-details")
     }
+
+    private fun detailWithOnlinePc(dark: Boolean): MainViewModel {
+        val pc = app.fullcontrol.data.Pc("pc1", "Desktop", "100.64.0.7", 8443, "t", "f")
+        app.fullcontrol.data.PcStore(ApplicationProvider.getApplicationContext<Application>()).save(listOf(pc))
+        val v = vm()
+        v.status["pc1"] = PcStatus.Online(
+            app.fullcontrol.net.AgentInfo("Desktop", "windows", "amd64", "1.12", 93_600, setOf("power", "commands", "screen")),
+        )
+        v.open(Route.Detail("pc1"))
+        show(v, dark)
+        return v
+    }
+
+    @Test @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+    fun detailClosed() { detailWithOnlinePc(true); shot("detail-1-closed") }
+
+    @Test @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+    fun detailOpen() {
+        detailWithOnlinePc(false)
+        settle()
+        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithText("Power").performClick()
+        shot("detail-2-open")
+    }
 }
