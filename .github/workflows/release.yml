@@ -84,7 +84,7 @@ jobs:
           mkdir -p dist
           cd agent
           GOOS=windows GOARCH=amd64 go vet ./...
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "../dist/FullControl-agent-$VERSION.exe" .
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=$VERSION" -o "../dist/FullControl-agent-$VERSION.exe" .
 
       - name: Verify the APK is signed with the release key
         run: |

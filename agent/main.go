@@ -1,11 +1,15 @@
 // FullControl agent: runs on a Windows PC and answers the phone app over HTTPS.
 //
-// First run creates, in the user's config folder (%AppData%\FullControl on Windows):
+// First run creates, in the user's config folder (%AppData%\FullControl):
 //
 //	token.txt  a random secret the phone must send as "Authorization: Bearer <token>"
 //	cert.pem / key.pem  a self-signed TLS certificate (the phone pins its fingerprint)
+//	agent.log  what the agent did
 //
-// and prints the token and fingerprint so they can be entered in the app (QR pairing comes later).
+// and shows the token and fingerprint so they can be entered in the app (QR pairing comes later).
+//
+// Commands: install (start with Windows, needs administrator), uninstall, status. Built as a Windows GUI program so
+// that starting it at sign-in doesn't flash a console window; see cli_windows.go for how it still prints in a terminal.
 package main
 
 import (
@@ -22,8 +26,10 @@ import (
 	"encoding/pem"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,29 +42,57 @@ import (
 var version = "dev"
 
 func main() {
-	port := flag.Int("port", 8443, "port to listen on")
-	dir := flag.String("config", "", "config folder (default: user config dir/FullControl)")
-	dryRun := flag.Bool("dry-run", false, "pretend: log power actions, commands and input instead of doing them, and serve a test-pattern screen")
-	flag.Parse()
+	attachConsole()
+	args := os.Args[1:]
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		os.Exit(runCommand(args[0], args[1:]))
+	}
+	runAgent(args)
+}
 
-	if *dir == "" {
+// configDir is where the token, certificate and log live: %AppData%\FullControl unless overridden.
+func configDir(override string) (string, error) {
+	dir := override
+	if dir == "" {
 		base, err := os.UserConfigDir()
 		if err != nil {
-			log.Fatal(err)
+			return "", err
 		}
-		*dir = filepath.Join(base, "FullControl")
+		dir = filepath.Join(base, "FullControl")
 	}
-	if err := os.MkdirAll(*dir, 0o700); err != nil {
-		log.Fatal(err)
+	return dir, os.MkdirAll(dir, 0o700)
+}
+
+func runAgent(args []string) {
+	flags := flag.NewFlagSet("fullcontrol-agent", flag.ExitOnError)
+	port := flags.Int("port", defaultPort, "port to listen on")
+	override := flags.String("config", "", "config folder (default: user config dir/FullControl)")
+	dryRun := flags.Bool("dry-run", false, "pretend: log power actions, commands and input instead of doing them, and serve a test-pattern screen")
+	flags.Parse(args)
+
+	dir, err := configDir(*override)
+	if err != nil {
+		fatal(err)
+	}
+	setupLogging(dir)
+
+	// Started by double-clicking, and not yet set up to start with Windows: offer to do that.
+	if !hasConsole && len(args) == 0 && !taskExists() {
+		if askYesNo("FullControl agent", "Start the FullControl agent automatically every time you sign in to Windows?\n\nWindows will ask for your permission (administrator) to set this up.") {
+			if err := relaunchElevated("install"); err != nil {
+				fatal(err)
+			}
+			return
+		}
 	}
 
-	token, err := loadOrCreateToken(filepath.Join(*dir, "token.txt"))
+	token, err := loadOrCreateToken(filepath.Join(dir, "token.txt"))
 	if err != nil {
-		log.Fatal(err)
+		fatal(err)
 	}
-	cert, fingerprint, err := loadOrCreateCert(*dir)
+	cert, fingerprint, err := loadOrCreateCert(dir)
 	if err != nil {
-		log.Fatal(err)
+		fatal(err)
 	}
 
 	svc := services{pw: osPower{}, sh: osShell{}, scr: osScreen{}, in: osInput{}}
@@ -68,14 +102,51 @@ func main() {
 	}
 
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", *port),
 		Handler:           newHandler(token, svc, powerDelay),
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	fmt.Printf("FullControl agent %s\nListening on port %d\nToken: %s\nCertificate SHA-256: %s\n", version, *port, token, fingerprint)
-	log.Fatal(srv.ListenAndServeTLS("", ""))
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", *port))
+	if err != nil {
+		fatal(fmt.Errorf("cannot listen on port %d (is the agent already running?): %w", *port, err))
+	}
+	fmt.Fprintf(consoleOut, "FullControl agent %s\nListening on port %d\nToken: %s\nCertificate SHA-256: %s\n", version, *port, token, fingerprint)
+	log.Printf("FullControl agent %s listening on port %d", version, *port)
+	if !hasConsole && len(args) == 0 {
+		// Started by hand with no terminal: show how to pair, since there is nowhere to print it.
+		go report("FullControl agent", pairingInfo(token, fingerprint, *port), false)
+	}
+	fatal(srv.ServeTLS(ln, "", ""))
 }
+
+// fatal logs the error, tells the user if there is no terminal to show it in, and exits.
+func fatal(err error) {
+	log.Print(err)
+	if !hasConsole {
+		report("FullControl agent", err.Error(), true)
+	}
+	os.Exit(1)
+}
+
+// setupLogging writes the log to agent.log (and to the terminal if there is one). The log is restarted when it grows
+// past 1 MB.
+func setupLogging(dir string) {
+	path := filepath.Join(dir, "agent.log")
+	if st, err := os.Stat(path); err == nil && st.Size() > 1<<20 {
+		os.Remove(path)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	switch {
+	case err != nil:
+		log.SetOutput(consoleOut)
+	case hasConsole:
+		log.SetOutput(io.MultiWriter(f, consoleOut))
+	default:
+		log.SetOutput(f)
+	}
+}
+
+const defaultPort = 8443
 
 // powerDelay is how long the agent waits after answering a power request before acting, so the reply gets out first.
 const powerDelay = 700 * time.Millisecond
