@@ -8,4 +8,6 @@ data class Pc(
     val port: Int,
     val token: String,
     val fingerprint: String,
+    /** A made-up PC for trying out the app: never contacts the network. */
+    val demo: Boolean = false,
 )

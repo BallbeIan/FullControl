@@ -21,6 +21,7 @@ class PcStore(context: Context) {
                     port = o.getInt("port"),
                     token = o.getString("token"),
                     fingerprint = o.getString("fingerprint"),
+                    demo = o.optBoolean("demo", false),
                 )
             }
         }.getOrDefault(emptyList())
@@ -32,7 +33,7 @@ class PcStore(context: Context) {
             array.put(
                 JSONObject()
                     .put("id", it.id).put("name", it.name).put("host", it.host)
-                    .put("port", it.port).put("token", it.token).put("fingerprint", it.fingerprint),
+                    .put("port", it.port).put("token", it.token).put("fingerprint", it.fingerprint).put("demo", it.demo),
             )
         }
         prefs.edit().putString(KEY, array.toString()).apply()

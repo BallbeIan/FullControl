@@ -66,6 +66,9 @@ fun AddPcScreen(vm: MainViewModel, onClose: () -> Unit) {
                     Button(onClick = vm::lookUp, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
                         Text(if (state.busy) "Connecting…" else "Connect")
                     }
+                    TextButton(onClick = { vm.addDemoPcs(); onClose() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Or look around with demo PCs")
+                    }
                 }
 
                 AddStage.ConfirmCertificate -> {

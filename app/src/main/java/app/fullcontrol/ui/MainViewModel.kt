@@ -13,6 +13,7 @@ import app.fullcontrol.net.AgentClient
 import app.fullcontrol.net.AgentError
 import app.fullcontrol.net.AgentInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -65,14 +66,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.save(pcs)
     }
 
-    private fun check(pc: Pc): PcStatus = try {
-        PcStatus.Online(client.info(pc))
-    } catch (e: AgentError) {
-        when (e) {
-            is AgentError.Unauthorized -> PcStatus.BadToken
-            is AgentError.CertMismatch -> PcStatus.CertChanged
-            else -> PcStatus.Offline
+    private suspend fun check(pc: Pc): PcStatus {
+        if (pc.demo) {
+            delay(600) // long enough to see the "Checking" state
+            return demoStatus(pc)
         }
+        return try {
+            PcStatus.Online(client.info(pc))
+        } catch (e: AgentError) {
+            when (e) {
+                is AgentError.Unauthorized -> PcStatus.BadToken
+                is AgentError.CertMismatch -> PcStatus.CertChanged
+                else -> PcStatus.Offline
+            }
+        }
+    }
+
+    /** Adds the made-up PCs (once) so the app can be explored without a real agent. */
+    fun addDemoPcs() {
+        val fresh = demoPcs().filter { demo -> pcs.none { it.id == demo.id } }
+        if (fresh.isEmpty()) return
+        pcs = pcs + fresh
+        store.save(pcs)
+        fresh.forEach(::refresh)
     }
 
     // ---- Adding a PC: address, then confirm the certificate fingerprint, then the token ----
