@@ -1,17 +1,35 @@
 # FullControl agent
 
 Runs on a Windows PC and answers the phone app over HTTPS. Windows only (it uses Windows APIs directly).
-It must run as the signed-in user, not as a service: screen capture and mouse/keyboard input only work inside the user's
-session.
+Installed, it is a Windows **service** that starts at boot (as SYSTEM, so status, power and commands work before anyone
+signs in). Screen, mouse, keyboard and locking need a desktop, which a service does not have, so the service keeps a
+**helper** (a second copy of the same .exe, `fullcontrol-agent.exe helper`) running inside the active console session. It
+moves to the sign-in/lock screen desktop when that is in front. The helper listens only on 127.0.0.1 and answers only
+requests carrying a secret the service generates at start and keeps in a folder only administrators can read.
 
 ## Build (from any OS with Go installed)
 
 ```
 cd agent
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=0.5" -o dist/fullcontrol-agent.exe .
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=0.7" -o dist/fullcontrol-agent.exe .
 ```
 
-## Run
+## Install as a service
+
+Double-click the .exe and choose Yes, or from an administrator terminal:
+
+- `fullcontrol-agent.exe install [-port 8443]` copies itself to `C:\Program Files\FullControl`, creates the token and
+  certificate in `C:\ProgramData\FullControl` (SYSTEM and administrators only), adds a firewall rule that allows only the
+  local subnet and Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), registers the `FullControlAgent` service (automatic
+  start, restarts itself after a crash) and starts it. Running it again updates in place and keeps the pairing.
+- `fullcontrol-agent.exe status` shows whether it is running and the pairing details.
+- `fullcontrol-agent.exe uninstall [-purge]` removes the service, firewall rule and program (`-purge` also deletes the
+  token and certificate).
+
+CI runs this whole cycle on a Windows runner and checks that commands run as SYSTEM and the screen comes back through
+the helper. Not yet tried: the lock/sign-in screen, fast user switching, and multiple monitors.
+
+## Run in the foreground
 
 `fullcontrol-agent.exe [-port 8443] [-config <folder>] [-dry-run]`
 
