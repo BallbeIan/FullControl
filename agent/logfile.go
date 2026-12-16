@@ -54,3 +54,9 @@ func (l *logFile) Write(p []byte) (int, error) {
 	l.size += int64(n)
 	return n, err
 }
+
+func (l *logFile) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.f.Close()
+}

@@ -91,6 +91,7 @@ func TestLogFileStaysSmall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer l.Close()
 	line := strings.Repeat("a", 99) + "\n"
 	for i := 0; i < 500; i++ { // 50 KB written
 		if _, err := l.Write([]byte(line)); err != nil {
