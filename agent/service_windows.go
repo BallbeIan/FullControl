@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 )
 
@@ -20,11 +21,7 @@ const serviceName = "FullControlAgent"
 // serviceConfigDir is the machine-wide config folder used by the service: C:\ProgramData\FullControl. Only
 // administrators and SYSTEM can read it (see install), because it holds the token and the certificate's private key.
 func serviceConfigDir() string {
-	base := os.Getenv("ProgramData")
-	if base == "" {
-		base = `C:\ProgramData`
-	}
-	return filepath.Join(base, "FullControl")
+	return filepath.Join(knownFolder(windows.FOLDERID_ProgramData, `C:\ProgramData`), "FullControl")
 }
 
 type serviceHandler struct{ port int }
@@ -67,7 +64,7 @@ func (h serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, s
 // startService runs the agent as SYSTEM: the HTTPS server plus the supervisor that keeps the desktop helper alive.
 func startService(port int) (stop func(), err error) {
 	dir := serviceConfigDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := ensureSecureDir(dir); err != nil { // the token and key in it decide who can control this PC
 		return nil, err
 	}
 	setupLogging(dir)
@@ -95,17 +92,17 @@ func startService(port int) (stop func(), err error) {
 		screenRoute: sup.proxy(), inputRoute: sup.proxy(),
 	}
 	srv := &http.Server{
-		Handler:           newHandler(token, sv, powerDelay),
-		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
-		ReadHeaderTimeout: 10 * time.Second,
+		Handler:   newHandler(token, sv, powerDelay),
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
 	}
+	hardenServer(srv)
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("cannot listen on port %d: %w", port, err)
 	}
 	go func() {
-		if err := srv.ServeTLS(ln, "", ""); err != http.ErrServerClosed {
+		if err := srv.ServeTLS(limitListener(ln, maxConnections), "", ""); err != http.ErrServerClosed {
 			log.Printf("service: server stopped: %v", err)
 		}
 	}()

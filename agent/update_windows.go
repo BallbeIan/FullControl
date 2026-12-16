@@ -6,32 +6,35 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 )
 
-// signatureStatus asks Windows whether a file has a valid digital signature ("Valid", "NotSigned", "HashMismatch", ...).
-func signatureStatus(file string) string {
-	script := "(Get-AuthenticodeSignature -LiteralPath '" + strings.ReplaceAll(file, "'", "''") + "').Status"
+// signatureOf asks Windows whether a file has a valid digital signature, and who signed it.
+func signatureOf(file string) signature {
+	script := "$s = Get-AuthenticodeSignature -LiteralPath '" + strings.ReplaceAll(file, "'", "''") + "'; $s.Status; $s.SignerCertificate.Subject"
 	out, err := output("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
 	if err != nil {
-		return "Unknown"
+		return signature{status: "Unknown"}
 	}
-	return strings.TrimSpace(out)
+	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(out), "\r", ""), "\n")
+	sig := signature{status: strings.TrimSpace(lines[0])}
+	if len(lines) > 1 {
+		sig.subject = strings.TrimSpace(lines[1])
+	}
+	return sig
 }
 
-// checkSignaturePolicy refuses an update that is less trustworthy than what is installed: once this program is validly
-// signed, the update must be too. Today's releases are unsigned, so they can update each other; the first signed release
-// can be installed over an unsigned one, and from then on only signed ones.
+// checkSignaturePolicy applies updatePolicy to the installed program (the copy in Program Files, not whichever copy happens to be
+// running) and the downloaded installer.
 func checkSignaturePolicy(currentExe, installer string) error {
-	if signatureStatus(currentExe) != "Valid" {
-		return nil
+	installed := filepath.Join(installDir(), exeName)
+	if !fileExists(installed) {
+		installed = currentExe
 	}
-	if s := signatureStatus(installer); s != "Valid" {
-		return fmt.Errorf("this installation is code-signed but the update is not (%s), so it was not installed", s)
-	}
-	return nil
+	return updatePolicy(signatureOf(installed), signatureOf(installer))
 }
 
 type updateOptions struct {
@@ -65,7 +68,7 @@ func update(opts updateOptions) error {
 	if !opts.assumeYes {
 		question := message + "\n\nInstall it now? The agent restarts for a few seconds, and phones that are paired with this PC stay paired.\n\n" +
 			"It is downloaded from the project's GitHub releases and checked against its published checksum."
-		if self, _ := os.Executable(); signatureStatus(self) != "Valid" {
+		if self, _ := os.Executable(); signatureOf(self).status != "Valid" {
 			question += "\n\nNote: this version is not code-signed, so Windows can't vouch for who made it."
 		}
 		if hasConsole {
@@ -108,7 +111,17 @@ func checkForUpdate(ctx context.Context) (latest string, newer bool, err error) 
 // program, so it runs on its own after we exit: detached, with a progress window and no questions. It stops the
 // service, installs, and starts the service again, keeping the pairing. With reopen it also opens the app again.
 func startUpdate(ctx context.Context, latest string, reopen bool) error {
-	dir, err := os.MkdirTemp("", "fullcontrol-update-")
+	// The installer is about to run with administrator rights, so it is downloaded, checked and started from a folder that only
+	// SYSTEM and Administrators can write to (a user's temp folder would let any program of theirs swap the file in between).
+	base := filepath.Join(serviceConfigDir(), "updates")
+	if err := ensureSecureDir(serviceConfigDir()); err != nil {
+		return err
+	}
+	os.RemoveAll(base) // what an earlier update left behind
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(base, "v")
 	if err != nil {
 		return err
 	}

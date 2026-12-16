@@ -25,11 +25,13 @@ const (
 // Where the phone may connect from: this network, and Tailscale (IPv4 and IPv6 ranges). Nothing else on the internet.
 const firewallSources = "LocalSubnet,100.64.0.0/10,fd7a:115c:a1e0::/48"
 
-func installDir() string { return filepath.Join(os.Getenv("ProgramFiles"), "FullControl") }
+func installDir() string {
+	return filepath.Join(knownFolder(windows.FOLDERID_ProgramFiles, `C:\Program Files`), "FullControl")
+}
 
 // output runs a program without a window and returns what it printed.
 func output(name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
+	cmd := exec.Command(systemTool(name), args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -190,10 +192,7 @@ func install(port int) error {
 	// The token and certificate: made now, so they can be shown straight away. The folder is locked down first so
 	// they are never readable by ordinary users.
 	dir := serviceConfigDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := lockDown(dir); err != nil {
+	if err := ensureSecureDir(dir); err != nil {
 		return err
 	}
 	token, err := loadOrCreateToken(filepath.Join(dir, "token.txt"))
@@ -281,7 +280,11 @@ func uninstall(purge bool) error {
 	os.Remove(filepath.Join(installDir(), exeName)) // fails harmlessly if this is the copy that is running
 	os.Remove(installDir())
 	if purge {
-		os.RemoveAll(serviceConfigDir())
+		if fi, err := os.Lstat(serviceConfigDir()); err == nil && isReparsePoint(fi) {
+			os.Remove(serviceConfigDir()) // a link: remove the link, never what it points to
+		} else {
+			os.RemoveAll(serviceConfigDir())
+		}
 	}
 	report("FullControl agent", "Uninstalled. The agent no longer starts with Windows.", false)
 	return nil

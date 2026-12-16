@@ -15,22 +15,13 @@
 package main
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"flag"
 	"fmt"
 	"io"
 	"log"
-	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -111,10 +102,10 @@ func runAgent(args []string) {
 	}
 
 	srv := &http.Server{
-		Handler:           newHandler(token, svc, powerDelay),
-		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
-		ReadHeaderTimeout: 10 * time.Second,
+		Handler:   newHandler(token, svc, powerDelay),
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
 	}
+	hardenServer(srv)
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", *port))
 	if err != nil {
 		fatal(fmt.Errorf("cannot listen on port %d (is the agent already running?): %w", *port, err))
@@ -132,7 +123,7 @@ func runAgent(args []string) {
 		// Started by hand with no terminal: show how to pair, since there is nowhere to print it.
 		go showPairing("FullControl agent "+version+" is running (until you close it or sign out; it was not installed).", token, fingerprint, *port)
 	}
-	fatal(srv.ServeTLS(ln, "", ""))
+	fatal(srv.ServeTLS(limitListener(ln, maxConnections), "", ""))
 }
 
 // fatal logs the error, tells the user if there is no terminal to show it in, and exits.
@@ -144,14 +135,10 @@ func fatal(err error) {
 	os.Exit(1)
 }
 
-// setupLogging writes the log to agent.log (and to the terminal if there is one). The log is restarted when it grows
-// past 1 MB.
+// setupLogging writes the log to agent.log (and to the terminal if there is one). The file never grows past 1 MB (the older half
+// is kept as agent.log.1), however long the program runs.
 func setupLogging(dir string) {
-	path := filepath.Join(dir, "agent.log")
-	if st, err := os.Stat(path); err == nil && st.Size() > 1<<20 {
-		os.Remove(path)
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := openLogFile(filepath.Join(dir, "agent.log"), 1<<20)
 	switch {
 	case err != nil:
 		log.SetOutput(consoleOut)
@@ -231,59 +218,4 @@ func requireToken(token string, next http.Handler) http.Handler {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func loadOrCreateToken(path string) (string, error) {
-	if b, err := os.ReadFile(path); err == nil {
-		if t := strings.TrimSpace(string(b)); len(t) >= 32 {
-			return t, nil
-		}
-	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	t := hex.EncodeToString(raw)
-	return t, os.WriteFile(path, []byte(t+"\n"), 0o600)
-}
-
-func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
-	certPath, keyPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
-	if cert, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
-		return cert, fingerprintOf(cert.Certificate[0]), nil
-	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
-	host, _ := os.Hostname()
-	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "FullControl agent on " + host},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().AddDate(10, 0, 0),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
-		return tls.Certificate{}, "", err
-	}
-	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
-		return tls.Certificate{}, "", err
-	}
-	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, fingerprintOf(der), nil
-}
-
-func fingerprintOf(der []byte) string {
-	sum := sha256.Sum256(der)
-	return hex.EncodeToString(sum[:])
 }

@@ -275,7 +275,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
                         val n = latest.get()
                         if (n <= sentUpTo.get()) break
                         val started = System.nanoTime()
-                        val reply = call(pc, "POST", "/screen/ack?id=$id&n=$n")
+                        val reply = call(pc, "POST", "/screen/ack?id=${java.net.URLEncoder.encode(id, "UTF-8")}&n=$n")
                         stats.lastMs = (System.nanoTime() - started) / 1_000_000
                         reply.agentStats?.let { stats.agentStats = it }
                         if (reply.code == 204) stats.ok.incrementAndGet() else {
@@ -333,6 +333,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         connection.hostnameVerifier = HostnameVerifier { _, _ -> true }
         connection.connectTimeout = timeoutMs
         connection.readTimeout = readTimeoutMs
+        connection.instanceFollowRedirects = false // the token must only ever go to the pinned PC
         connection.requestMethod = method
         connection.setRequestProperty("Authorization", "Bearer ${pc.token}")
         return connection

@@ -27,6 +27,7 @@ import app.fullcontrol.data.ShortcutStore
 import app.fullcontrol.net.AgentClient
 import app.fullcontrol.net.AgentError
 import app.fullcontrol.net.AgentInfo
+import app.fullcontrol.net.ApkSigner
 import app.fullcontrol.net.AppUpdater
 import app.fullcontrol.net.Discovery
 import app.fullcontrol.net.WakeOnLan
@@ -123,7 +124,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             update = try {
                 val dir = java.io.File(getApplication<Application>().cacheDir, "updates")
-                UpdateState.Ready(available.release, withContext(Dispatchers.IO) { updater.download(available.release, dir) })
+                val app = getApplication<Application>()
+                val file = withContext(Dispatchers.IO) { updater.download(available.release, dir) }
+                // A release from anyone but the publisher could never be installed over this app anyway: say so now, clearly.
+                if (!app.packageName.endsWith(".debug") && !ApkSigner.sameSigner(app.packageManager, app.packageName, file)) {
+                    file.delete()
+                    throw AppUpdater.UpdateException("The downloaded update is not signed by the same key as this app, so it was not used.")
+                }
+                UpdateState.Ready(available.release, file)
             } catch (e: AppUpdater.UpdateException) {
                 UpdateState.Failed(e.message ?: "The download failed.")
             }

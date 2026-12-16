@@ -230,7 +230,7 @@ func (s *uiServer) guard(next http.Handler) http.Handler {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
-		if o := r.Header.Get("Origin"); o != "" && !strings.HasSuffix(o, "//"+r.Host) {
+		if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}

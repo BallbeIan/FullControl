@@ -149,13 +149,19 @@ func runGUI() int {
 	srv.setHost(ln.Addr().String())
 	go http.Serve(ln, srv.handler())
 	url := fmt.Sprintf("http://%s/%s/", ln.Addr().String(), srv.secret)
-	if file := os.Getenv("FULLCONTROL_GUI_URLFILE"); file != "" { // lets the CI test find the page of the window it opened
+	if file := testHook("FULLCONTROL_GUI_URLFILE"); file != "" { // lets the CI test find the page of the window it opened
 		os.WriteFile(file, []byte(url), 0o600)
 	}
 
-	dataDir, _ := os.UserCacheDir()
+	// The window's browser profile (its history holds this window's secret address) goes in the locked folder, not in the user's
+	// cache, where an ordinary program of the same user could read it.
+	dataDir := filepath.Join(serviceConfigDir(), "ui")
+	if err := ensureSecureDir(serviceConfigDir()); err != nil || os.MkdirAll(dataDir, 0o700) != nil {
+		dataDir, _ = os.UserCacheDir()
+		dataDir = filepath.Join(dataDir, "FullControl")
+	}
 	view = webview2.NewWithOptions(webview2.WebViewOptions{
-		DataPath:      filepath.Join(dataDir, "FullControl", "webview"),
+		DataPath:      filepath.Join(dataDir, "webview"),
 		AutoFocus:     true,
 		WindowOptions: webview2.WindowOptions{Title: "FullControl", Width: 520, Height: 720, IconId: 1, Center: true},
 	})
@@ -169,7 +175,7 @@ func runGUI() int {
 
 	// No WebView2: use an Edge application window.
 	if edge := findEdge(); edge != "" {
-		profile := filepath.Join(dataDir, "FullControl", "edge")
+		profile := filepath.Join(dataDir, "edge")
 		cmd := exec.Command(edge, "--app="+url, "--window-size=520,720", "--user-data-dir="+profile, "--no-first-run")
 		if err := cmd.Start(); err == nil {
 			for {
@@ -190,7 +196,7 @@ func runGUI() int {
 }
 
 func findEdge() string {
-	for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles")} {
+	for _, base := range []string{knownFolder(windows.FOLDERID_ProgramFilesX86, ""), knownFolder(windows.FOLDERID_ProgramFiles, "")} {
 		p := filepath.Join(base, "Microsoft", "Edge", "Application", "msedge.exe")
 		if base != "" && strings.HasSuffix(p, "msedge.exe") && fileExists(p) {
 			return p

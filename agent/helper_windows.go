@@ -43,6 +43,7 @@ func runHelper(args []string) {
 	srv := &http.Server{
 		Handler:           helperHandler(secret, services{pw: osPower{}, scr: osScreen{}, in: osInput{}}),
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    32 << 10,
 	}
 	log.Fatal(srv.Serve(ln))
 }

@@ -36,6 +36,13 @@ class MainActivity : ComponentActivity() {
 /** The whole app UI: whichever screen the view model says we're on, plus the toast. */
 @Composable
 fun AppRoot(vm: MainViewModel) {
+    // The PC's desktop, command output and the token field must not appear in screenshots, screen recordings or the recent-apps picture.
+    val window = (androidx.compose.ui.platform.LocalContext.current as? android.app.Activity)?.window
+    val secure = vm.route.let { it is Route.Screen || it is Route.Commands || it is Route.Add }
+    androidx.compose.runtime.DisposableEffect(secure) {
+        if (secure) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    }
     Surface(color = MaterialTheme.colorScheme.background) {
         BackHandler(enabled = vm.stack.size > 1) { vm.back() }
         Box {

@@ -47,12 +47,45 @@ class AppUpdater(private val releases: String = DEFAULT_RELEASES) {
     fun download(release: Release, dir: File): File {
         val wanted = parseChecksum(String(fetch("$releases/download/${release.tag}/${release.apkName}.sha256", 4096)), release.apkName)
             ?: throw UpdateException("The checksum file of this release is not in the expected format.")
-        val apk = fetch("$releases/download/${release.tag}/${release.apkName}", MAX_APK_BYTES)
-        val got = MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }
-        if (got != wanted) throw UpdateException("The download does not match its published checksum, so it was not used.")
         dir.mkdirs()
         dir.listFiles()?.forEach { it.delete() } // only the newest download is kept
-        return File(dir, release.apkName).also { it.writeBytes(apk) }
+        val target = File(dir, release.apkName)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val connection = URL("$releases/download/${release.tag}/${release.apkName}").openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 60_000
+            connection.setRequestProperty("User-Agent", "FullControl-app")
+            if (connection.responseCode != 200) throw UpdateException("The download answered ${connection.responseCode}.")
+            var total = 0L
+            connection.inputStream.use { input ->
+                target.outputStream().use { out -> // straight to the file, so a big download never has to fit in memory
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_APK_BYTES) throw UpdateException("The download is bigger than the ${MAX_APK_BYTES shr 20} MB allowed.")
+                        digest.update(buffer, 0, n)
+                        out.write(buffer, 0, n)
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            target.delete()
+            throw UpdateException("The download failed: ${e.message}", e)
+        } catch (e: UpdateException) {
+            target.delete()
+            throw e
+        } finally {
+            connection.disconnect()
+        }
+        val got = digest.digest().joinToString("") { "%02x".format(it) }
+        if (got != wanted) {
+            target.delete()
+            throw UpdateException("The download does not match its published checksum, so it was not used.")
+        }
+        return target
     }
 
     private fun fetch(url: String, limit: Int): ByteArray {

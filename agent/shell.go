@@ -92,10 +92,10 @@ func runHandler(sh shell) http.Handler {
 			timeout = maxTimeout
 		}
 		logged := req.Command
-		if len(logged) > 200 {
-			logged = logged[:200] + "…"
+		if r := []rune(logged); len(r) > 200 { // by characters, so a multi-byte character is never cut in half
+			logged = string(r[:200]) + "…"
 		}
-		log.Printf("run: %s", logged)
+		log.Printf("run: %q", logged)
 		writeJSON(w, sh.Run(req.Command, timeout))
 	})
 }

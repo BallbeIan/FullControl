@@ -14,13 +14,14 @@ class PcStore(context: Context) {
             val array = JSONArray(raw)
             (0 until array.length()).map { array.getJSONObject(it) }
                 .filterNot { it.optBoolean("demo", false) } // demo PCs from older versions are dropped
+                .filter { TokenVault.open(it.getString("token")) != null } // a token that can't be decrypted: the PC must be added again
                 .map { o ->
                 Pc(
                     id = o.getString("id"),
                     name = o.getString("name"),
                     host = o.getString("host"),
                     port = o.getInt("port"),
-                    token = o.getString("token"),
+                    token = TokenVault.open(o.getString("token"))!!,
                     fingerprint = o.getString("fingerprint"),
                     knownHosts = o.optJSONArray("knownHosts")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
                     macs = o.optJSONArray("macs")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
@@ -35,7 +36,7 @@ class PcStore(context: Context) {
             array.put(
                 JSONObject()
                     .put("id", it.id).put("name", it.name).put("host", it.host)
-                    .put("port", it.port).put("token", it.token).put("fingerprint", it.fingerprint)
+                    .put("port", it.port).put("token", TokenVault.seal(it.token)).put("fingerprint", it.fingerprint)
                     .put("knownHosts", JSONArray(it.knownHosts)).put("macs", JSONArray(it.macs)),
             )
         }

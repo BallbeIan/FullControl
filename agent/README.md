@@ -142,3 +142,21 @@ which doesn't carry broadcasts). The PC has to be set up for it:
   Fast Startup off and switches on "Wake on Magic Packet" for each connected network card.
 - The PC's BIOS/UEFI must have "Wake on LAN" (or "Power on by PCI-E") switched on, which no program can do. A wired connection is
   needed; Wi-Fi rarely wakes a PC.
+
+## Security notes
+
+The agent runs as SYSTEM, so a token holder can run anything on the PC (that is what the app is for). What protects it:
+
+- **Token and pinned certificate.** Every route needs the 256-bit token; the phone only talks to the certificate it was paired with.
+  Pairing is by the QR code shown at the PC. Anyone who gets the token (a photo of the QR code, say) controls the PC: keep it private.
+  There is no revoke yet; reinstalling with `uninstall -purge` makes a new one.
+- **The settings folder** (`C:\ProgramData\FullControl`, with the token and key) is created with permissions for SYSTEM and
+  Administrators only. If it already exists and isn't owned by one of those (an ordinary user made it first) or is a link, it is
+  replaced, with its contents, before anything is put in it. The same check runs every time the service starts.
+- **Paths come from Windows**, not from environment variables: Program Files, ProgramData and the System32 tools (`icacls`,
+  `powershell`, ...) are never looked up through settings a normal program of the user could change.
+- **Updates** are downloaded into that locked folder, checked against the release's checksum and, once the installed program is
+  code-signed, only accepted if signed by the same publisher.
+- **Limits for strangers:** at most 128 connections, small headers, idle and handshake timeouts, no log lines for failed handshakes,
+  and a log file capped at 1 MB (the older half is `agent.log.1`).
+- Test-only settings (`FULLCONTROL_UPDATE_BASE`, `FULLCONTROL_GUI_URLFILE`) exist only in builds made with `-tags testhooks`.

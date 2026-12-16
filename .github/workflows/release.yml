@@ -14,8 +14,10 @@ on:
   push:
     tags: ["v*"]
 
+# Read-only by default: the Windows job runs third-party build tools and must not hold a token that can change the repository. Only the
+# jobs that publish the release get write access.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -27,10 +29,23 @@ jobs:
     timeout-minutes: 30
     env:
       TAG: ${{ github.ref_name }}
-      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      # only whether a SignPath token exists, never the token itself: the token is given to the two signing steps and nothing else
+      HAVE_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
       SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag is on main
+        shell: bash
+        run: |
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $TAG is not on the main branch, so it is not released."
+            exit 1
+          fi
 
       - name: Check the tag matches the app version
         shell: bash
@@ -51,7 +66,7 @@ jobs:
         shell: bash
         working-directory: agent
         run: |
-          go install github.com/tc-hib/go-winres@latest
+          go install github.com/tc-hib/go-winres@v0.3.3
           "$(go env GOPATH)/bin/go-winres" make --product-version="$FILE_VERSION" --file-version="$FILE_VERSION"
           go vet ./...
           mkdir -p ../dist
@@ -66,7 +81,7 @@ jobs:
           retention-days: 7
 
       - name: Sign the agent (SignPath)
-        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        if: ${{ env.HAVE_SIGNPATH == 'true' }}
         uses: signpath/github-action-submit-signing-request@v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -79,7 +94,7 @@ jobs:
           output-artifact-directory: dist/signed-agent
 
       - name: Use the signed agent
-        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        if: ${{ env.HAVE_SIGNPATH == 'true' }}
         shell: pwsh
         run: Copy-Item dist/signed-agent/fullcontrol-agent.exe dist/fullcontrol-agent.exe -Force
 
@@ -102,7 +117,7 @@ jobs:
           retention-days: 7
 
       - name: Sign the installer (SignPath)
-        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        if: ${{ env.HAVE_SIGNPATH == 'true' }}
         uses: signpath/github-action-submit-signing-request@v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -119,7 +134,7 @@ jobs:
         run: |
           $setup = "FullControl-agent-Setup-$env:FILE_VERSION.exe"
           $final = "dist\FullControl-agent-Setup-$env:VERSION.exe"
-          if ($env:SIGNPATH_API_TOKEN) {
+          if ($env:HAVE_SIGNPATH -eq 'true') {
             Copy-Item "dist\signed-installer\$setup" $final -Force
             $sig = Get-AuthenticodeSignature $final
             Write-Host "Signature: $($sig.Status) by $($sig.SignerCertificate.Subject)"
@@ -143,6 +158,8 @@ jobs:
     needs: windows
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
     env:
       TAG: ${{ github.ref_name }}
       APP: FullControl
@@ -254,6 +271,8 @@ jobs:
     needs: release
     runs-on: macos-latest
     timeout-minutes: 40
+    permissions:
+      contents: write
     env:
       TAG: ${{ github.ref_name }}
       APP: FullControl

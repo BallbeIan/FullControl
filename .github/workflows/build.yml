@@ -242,7 +242,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          go install github.com/tc-hib/go-winres@latest
+          go install github.com/tc-hib/go-winres@v0.3.3
           Push-Location agent
           & "$(go env GOPATH)\bin\go-winres.exe" make --product-version=9.9 --file-version=9.9
           New-Item -ItemType Directory -Force ..\dist | Out-Null
@@ -384,7 +384,7 @@ jobs:
           $failures = @()
           function Fail($m) { Write-Host "FAILED: $m"; $script:failures += $m }
           Push-Location agent
-          go build -ldflags "-H=windowsgui -X main.version=9.9" -o ..\dist\fullcontrol-agent.exe .
+          go build -tags testhooks -ldflags "-H=windowsgui -X main.version=9.9" -o ..\dist\fullcontrol-agent.exe .
           Pop-Location
           $urlFile = Join-Path $env:RUNNER_TEMP 'gui-url.txt'
           Remove-Item $urlFile -ErrorAction SilentlyContinue

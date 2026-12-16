@@ -36,7 +36,7 @@ const defaultReleasesURL = "https://github.com/BallbeIan/FullControl/releases"
 type updateSource struct{ releasesURL string }
 
 func sourceFromEnvironment() updateSource {
-	if v := os.Getenv("FULLCONTROL_UPDATE_BASE"); v != "" && isLoopbackURL(v) {
+	if v := testHook("FULLCONTROL_UPDATE_BASE"); v != "" && isLoopbackURL(v) {
 		return updateSource{releasesURL: strings.TrimRight(v, "/")}
 	}
 	return updateSource{releasesURL: defaultReleasesURL}
