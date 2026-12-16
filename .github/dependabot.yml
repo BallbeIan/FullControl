@@ -1,0 +1,7 @@
+# Keeps the workflows' pinned actions (each is fixed to an exact commit, not a movable tag) up to date.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

@@ -41,12 +41,32 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 
 // runCmd runs a prepared command to completion, capturing stdout and stderr together. The caller's context decides
 // when it times out.
+// commandStarted, if set, is called with a command that has just started. It returns what ends everything the command started
+// (used when it runs out of time) and what frees the resources it took. Set by shell_windows.go.
+var commandStarted func(cmd *exec.Cmd) (terminate, release func())
+
+// runSlots limits how many commands run at once: each is a process on the PC, started by anyone holding the token.
+var runSlots = make(chan struct{}, 4)
+
 func runCmd(ctx context.Context, cmd *exec.Cmd) shellResult {
 	var out limitedBuffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	cmd.WaitDelay = 2 * time.Second // don't hang on grandchildren that keep the pipe open
-	err := cmd.Run()
+	err := cmd.Start()
+	var terminate, release func()
+	if err == nil {
+		if commandStarted != nil {
+			terminate, release = commandStarted(cmd)
+		}
+		err = cmd.Wait()
+	}
+	if release != nil {
+		defer release()
+	}
+	if terminate != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		terminate() // out of time: everything the command started goes too, not just cmd.exe itself
+	}
 	res := shellResult{Output: strings.ToValidUTF8(out.buf.String(), "?"), Truncated: out.truncated}
 	var exit *exec.ExitError
 	switch {
@@ -91,11 +111,19 @@ func runHandler(sh shell) http.Handler {
 		if timeout > maxTimeout {
 			timeout = maxTimeout
 		}
-		logged := req.Command
-		if r := []rune(logged); len(r) > 200 { // by characters, so a multi-byte character is never cut in half
-			logged = string(r[:200]) + "…"
+		select {
+		case runSlots <- struct{}{}:
+			defer func() { <-runSlots }()
+		default:
+			http.Error(w, "too many commands are running at once, try again in a moment", http.StatusTooManyRequests)
+			return
 		}
-		log.Printf("run: %q", logged)
+		// Only what kind of command it was is logged, never all of it: commands often hold passwords (net use ... /user:x password).
+		first, _, _ := strings.Cut(strings.TrimSpace(req.Command), " ")
+		if r := []rune(first); len(r) > 40 {
+			first = string(r[:40]) + "…"
+		}
+		log.Printf("run: %q (%d characters)", first, len([]rune(req.Command)))
 		writeJSON(w, sh.Run(req.Command, timeout))
 	})
 }

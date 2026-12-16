@@ -96,6 +96,10 @@ nav button:hover { background: var(--fill); }
 <section id="page-pair" class="hidden">
   <h1>Pair a phone</h1>
   <div class="qr"><img id="qr" alt="Pairing code" class="hidden"><div class="placeholder" id="qr-none">Set up this PC first, then the pairing code appears here.</div></div>
+  <div class="section">Security</div>
+  <div class="group">
+    <div class="row tap" onclick="newCode()"><div class="squircle" style="background:var(--orange)"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></div><div class="grow"><div class="title">Create a new code</div><div class="sub">Use this if someone else may have seen the code. Every phone is disconnected and has to scan again.</div></div></div>
+  </div>
   <div class="section">How</div>
   <div class="group">
     <div class="row"><div class="squircle" style="background:var(--accent)"><b>1</b></div><div class="grow">Open FullControl on the phone</div></div>
@@ -140,6 +144,11 @@ const $ = id => document.getElementById(id);
 async function post(path) {
   try { await fetch(base + "api/" + path, { method: "POST" }); } catch (e) {}
   poll();
+}
+async function newCode() {
+  if (!confirm("Create a new pairing code?\n\nEvery phone that is paired with this PC is disconnected and has to scan the new code.")) return;
+  await post("rotate-token");
+  setTimeout(() => loadQR(true), 4000);
 }
 function askUninstall() { $("confirm").classList.remove("hidden"); }
 function closeConfirm() { $("confirm").classList.add("hidden"); }

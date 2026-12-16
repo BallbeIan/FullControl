@@ -33,7 +33,7 @@ jobs:
       HAVE_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
       SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -58,7 +58,7 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "FILE_VERSION=${version%%-*}" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: agent/go.mod
 
@@ -74,7 +74,7 @@ jobs:
 
       - name: Upload the agent for signing
         id: upload-agent
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agent-unsigned
           path: dist/fullcontrol-agent.exe
@@ -82,7 +82,7 @@ jobs:
 
       - name: Sign the agent (SignPath)
         if: ${{ env.HAVE_SIGNPATH == 'true' }}
-        uses: signpath/github-action-submit-signing-request@v1
+        uses: signpath/github-action-submit-signing-request@ced31329c0317e779dad2eec2a7c3bb46ea1343e # v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -110,7 +110,7 @@ jobs:
 
       - name: Upload the installer for signing
         id: upload-installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: installer-unsigned
           path: dist/FullControl-agent-Setup-*.exe
@@ -118,7 +118,7 @@ jobs:
 
       - name: Sign the installer (SignPath)
         if: ${{ env.HAVE_SIGNPATH == 'true' }}
-        uses: signpath/github-action-submit-signing-request@v1
+        uses: signpath/github-action-submit-signing-request@ced31329c0317e779dad2eec2a7c3bb46ea1343e # v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -147,7 +147,7 @@ jobs:
           Get-Content "$final.sha256"
 
       - name: Keep the installer for the release job
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: installer
           path: |
@@ -164,7 +164,7 @@ jobs:
       TAG: ${{ github.ref_name }}
       APP: FullControl
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Check the tag matches the app version
         run: |
@@ -189,12 +189,12 @@ jobs:
             fi
           done
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
 
       - name: Write the signing config
         env:
@@ -215,7 +215,7 @@ jobs:
         run: ./gradlew --no-daemon lint assembleRelease
 
       - name: Get the Windows installer
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: installer
           path: dist
@@ -277,7 +277,7 @@ jobs:
       TAG: ${{ github.ref_name }}
       APP: FullControl
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Build the unsigned app
         run: |
           version=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts 2>/dev/null || sed -nE 's/.*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts)

@@ -19,6 +19,24 @@ import (
 	"time"
 )
 
+// newToken makes a fresh 256-bit token (64 hex characters).
+func newToken() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw), nil
+}
+
+// writeToken replaces the token file in one step (write beside it, then rename), so the service never reads a half-written one.
+func writeToken(path, token string) error {
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(token+"\n"), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 func loadOrCreateToken(path string) (string, error) {
 	b, err := os.ReadFile(path)
 	if err == nil {

@@ -149,7 +149,9 @@ The agent runs as SYSTEM, so a token holder can run anything on the PC (that is 
 
 - **Token and pinned certificate.** Every route needs the 256-bit token; the phone only talks to the certificate it was paired with.
   Pairing is by the QR code shown at the PC. Anyone who gets the token (a photo of the QR code, say) controls the PC: keep it private.
-  There is no revoke yet; reinstalling with `uninstall -purge` makes a new one.
+  If someone else may have seen the code, use **Create a new code** in the FullControl window (Pair a phone) or run
+  `fullcontrol-agent rotate-token` as administrator: the token is replaced and the service restarts, so the old token stops
+  working at once and every phone has to scan the new code.
 - **The settings folder** (`C:\ProgramData\FullControl`, with the token and key) is created with permissions for SYSTEM and
   Administrators only. If it already exists and isn't owned by one of those (an ordinary user made it first) or is a link, it is
   replaced, with its contents, before anything is put in it. The same check runs every time the service starts.
@@ -157,6 +159,9 @@ The agent runs as SYSTEM, so a token holder can run anything on the PC (that is 
   `powershell`, ...) are never looked up through settings a normal program of the user could change.
 - **Updates** are downloaded into that locked folder, checked against the release's checksum and, once the installed program is
   code-signed, only accepted if signed by the same publisher.
+- **Commands** run at most 4 at a time; one that runs out of time takes everything it started with it. The log only records
+  what kind of command ran (its first word and length), never the whole command, which may hold a password.
+- **The screen helper** that runs in the user's session has SYSTEM's identity but none of its privileges (restricted token).
 - **Limits for strangers:** at most 128 connections, small headers, idle and handshake timeouts, no log lines for failed handshakes,
   and a log file capped at 1 MB (the older half is `agent.log.1`).
 - Test-only settings (`FULLCONTROL_UPDATE_BASE`, `FULLCONTROL_GUI_URLFILE`) exist only in builds made with `-tags testhooks`.

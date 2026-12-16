@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -26,25 +27,64 @@ import app.fullcontrol.ui.ScreenViewScreen
 import app.fullcontrol.ui.ToastHost
 
 class MainActivity : ComponentActivity() {
+    private val vm: MainViewModel by lazy { androidx.lifecycle.ViewModelProvider(this)[MainViewModel::class.java] }
+    private var leftAt = 0L
+    private var asking = false
+
+    private val unlock = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        asking = false
+        if (result.resultCode == RESULT_OK) vm.locked = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { FullControlTheme { AppRoot(viewModel()) } }
+        setContent { FullControlTheme { AppRoot(vm, onUnlock = ::askToUnlock) } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Coming back after more than half a minute away: locked again.
+        if (leftAt != 0L && System.currentTimeMillis() - leftAt > 30_000) vm.locked = true
+        if (vm.lockApplies && vm.locked) askToUnlock()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        leftAt = System.currentTimeMillis()
+    }
+
+    private fun askToUnlock() {
+        if (asking) return
+        val intent = vm.unlockIntent() ?: run { vm.locked = false; return }
+        asking = true
+        unlock.launch(intent)
     }
 }
 
 /** The whole app UI: whichever screen the view model says we're on, plus the toast. */
 @Composable
-fun AppRoot(vm: MainViewModel) {
+fun AppRoot(vm: MainViewModel, onUnlock: () -> Unit = {}) {
     // The PC's desktop, command output and the token field must not appear in screenshots, screen recordings or the recent-apps picture.
     val window = (androidx.compose.ui.platform.LocalContext.current as? android.app.Activity)?.window
-    val secure = vm.route.let { it is Route.Screen || it is Route.Commands || it is Route.Add }
+    val hidden = vm.lockApplies && vm.locked
+    val secure = hidden || vm.route.let { it is Route.Screen || it is Route.Commands || it is Route.Add }
     androidx.compose.runtime.DisposableEffect(secure) {
         if (secure) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
     }
     Surface(color = MaterialTheme.colorScheme.background) {
         BackHandler(enabled = vm.stack.size > 1) { vm.back() }
+        if (hidden) { // nothing of the app is drawn until the phone has been unlocked
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    androidx.compose.material3.Text("FullControl is locked", style = MaterialTheme.typography.titleMedium)
+                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 16.dp))
+                    androidx.compose.material3.Button(onClick = onUnlock) { androidx.compose.material3.Text("Unlock") }
+                }
+            }
+            return@Surface
+        }
         Box {
             when (val route = vm.route) {
                 Route.Home -> HomeScreen(vm)

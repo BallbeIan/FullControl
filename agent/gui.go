@@ -40,6 +40,8 @@ type uiBackend interface {
 	OpenLog() error
 	// PrepareWake switches on what Windows needs to be woken by a Wake-on-LAN packet and says what it did.
 	PrepareWake() (report string, err error)
+	// RotateToken replaces the pairing token: every paired phone is disconnected and has to scan the new code.
+	RotateToken() error
 }
 
 type uiFacts struct {
@@ -205,6 +207,18 @@ func (s *uiServer) handler() http.Handler {
 			s.note = report
 			s.mu.Unlock()
 			return err
+		})
+		writeJSON(w, map[string]bool{"started": started})
+	})
+	api("POST", "rotate-token", func(w http.ResponseWriter, r *http.Request) {
+		started := s.run("Creating a new pairing code…", func() error {
+			if err := s.backend.RotateToken(); err != nil {
+				return err
+			}
+			s.mu.Lock()
+			s.note = "A new pairing code was created. Every phone has to scan it again."
+			s.mu.Unlock()
+			return nil
 		})
 		writeJSON(w, map[string]bool{"started": started})
 	})

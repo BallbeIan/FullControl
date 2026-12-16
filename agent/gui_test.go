@@ -59,6 +59,7 @@ func (f *fakeBackend) CheckUpdate() (string, bool, error) {
 }
 func (f *fakeBackend) StartUpdate(latest string) error { f.record("update " + latest); return nil }
 func (f *fakeBackend) OpenLog() error                  { f.record("log"); return nil }
+func (f *fakeBackend) RotateToken() error              { f.record("rotate"); return nil }
 func (f *fakeBackend) PrepareWake() (string, error) {
 	f.record("wake")
 	return "Wake-on-LAN is on for Ethernet.", nil
@@ -270,5 +271,18 @@ func TestUninstallClosesTheWindow(t *testing.T) {
 	}
 	if be.called() != "uninstall" {
 		t.Fatal(be.called())
+	}
+}
+
+func TestNewCodeReplacesTheTokenAndSaysSo(t *testing.T) {
+	be := &fakeBackend{installed: true}
+	h := newGUIHarness(t, be)
+	h.post(t, "/api/rotate-token")
+	s := h.waitIdle(t)
+	if be.called() != "rotate" {
+		t.Fatal(be.called())
+	}
+	if s.Error != "" || !strings.Contains(s.Note, "new pairing code") {
+		t.Fatalf("state after: error=%q note=%q", s.Error, s.Note)
 	}
 }

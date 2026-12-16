@@ -74,7 +74,20 @@ fun HomeScreen(vm: MainViewModel) {
             item { FooterText("Tap a PC to control it.") }
         }
         item { SectionHeader("This app") }
-        item { Grouped { UpdateRow(vm) } }
+        item {
+            Grouped {
+                if (vm.deviceHasLock) {
+                    ListRow(
+                        "Ask for the phone's lock", subtitle = "Needed to open FullControl, which controls your PCs",
+                        onClick = { vm.setLock(!vm.lockOn) },
+                        trailing = { androidx.compose.material3.Switch(checked = vm.lockOn, onCheckedChange = { vm.setLock(it) }) },
+                    )
+                    Hairline(16.dp)
+                }
+                UpdateRow(vm)
+            }
+        }
+        if (!vm.deviceHasLock) item { FooterText("This phone has no screen lock, so anyone who picks it up can use FullControl. Set a PIN, pattern or fingerprint in the phone's settings to protect it.") }
         item { FooterText("FullControl ${vm.appVersion}. Updates come from the project's GitHub releases and are checked before you install them.") }
     }
 }

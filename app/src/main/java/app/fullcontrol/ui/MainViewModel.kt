@@ -86,6 +86,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = PcStore(app)
     private val client = AgentClient()
 
+    // ---- App lock: the phone's own screen lock (PIN, pattern, password or fingerprint) is asked before the app opens ----
+
+    private val settings = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+    private val keyguard = app.getSystemService(android.app.KeyguardManager::class.java)
+
+    /** The person chose to have the app asked for the phone's lock (on unless they switch it off). */
+    var lockOn by mutableStateOf(settings.getBoolean("lock", true))
+        private set
+
+    /** The lock only exists if this phone has a screen lock at all. */
+    val deviceHasLock: Boolean get() = keyguard?.isDeviceSecure == true
+
+    /** True while the app is hidden behind the lock: at the start, and again after it was left for a while. */
+    var locked by mutableStateOf(true)
+
+    val lockApplies: Boolean get() = lockOn && deviceHasLock
+
+    fun setLock(on: Boolean) {
+        lockOn = on
+        settings.edit().putBoolean("lock", on).apply()
+    }
+
+    fun unlockIntent(): android.content.Intent? =
+        keyguard?.createConfirmDeviceCredentialIntent("Unlock FullControl", "FullControl controls your PCs, so it asks for your phone's lock.")
+
     var pcs by mutableStateOf(store.load())
         private set
     val status = mutableStateMapOf<String, PcStatus>()

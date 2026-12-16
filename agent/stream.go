@@ -34,6 +34,9 @@ import (
 // acknowledged. Without this, pictures a slow link can't carry pile up in buffers on the way (the socket, the link between
 // the service and its helper, the network) and the phone shows what the screen looked like many seconds ago. With it the
 // delay is bounded by a few pictures however slow the link is. Without `ack=1` (app 1.1) there is no such limit.
+// streamSlots limits how many screen streams are open at once. Each captures and encodes the screen continuously.
+var streamSlots = make(chan struct{}, 6)
+
 func streamHandler(src screenSource) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -43,6 +46,13 @@ func streamHandler(src screenSource) http.Handler {
 		}
 		if !src.Supported() {
 			http.Error(w, "screen view is not supported on this PC", http.StatusNotImplemented)
+			return
+		}
+		select {
+		case streamSlots <- struct{}{}:
+			defer func() { <-streamSlots }()
+		default:
+			http.Error(w, "too many screen streams are open", http.StatusTooManyRequests)
 			return
 		}
 		flusher, ok := w.(http.Flusher)

@@ -144,6 +144,10 @@ func runCommand(name string, args []string) int {
 		err = status(*port)
 	case "gui":
 		return runGUI()
+	case "rotate-token":
+		if err = rotateToken(); err == nil {
+			err = status(*port) // shows the new code
+		}
 	case "wake-setup":
 		var text string
 		text, err = prepareWake()
@@ -153,7 +157,7 @@ func runCommand(name string, args []string) int {
 	case "update":
 		err = update(updateOptions{checkOnly: *checkOnly, assumeYes: *assumeYes})
 	default:
-		report("FullControl agent", "Usage: fullcontrol-agent [-port N] [-dry-run]\n       fullcontrol-agent install | uninstall [-purge] | status | pair | update [-check] [-yes] | wake-setup", true)
+		report("FullControl agent", "Usage: fullcontrol-agent [-port N] [-dry-run]\n       fullcontrol-agent install | uninstall [-purge] | status | pair | update [-check] [-yes] | wake-setup | rotate-token", true)
 		return 2
 	}
 	if err != nil {

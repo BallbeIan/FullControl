@@ -131,6 +131,14 @@ func launchInSession(session uint32, exe, cmdline string) (windows.Handle, error
 	if err := windows.SetTokenInformation(primary, windows.TokenSessionId, (*byte)(unsafe.Pointer(&session)), 4); err != nil {
 		return 0, fmt.Errorf("SetTokenInformation(session): %w", err)
 	}
+	// The helper only needs to see the screen, send input and lock the PC, none of which takes a special privilege. It gets SYSTEM's
+	// identity without SYSTEM's privileges (no debugging other programs, loading drivers, impersonating users...), so a flaw in it
+	// is worth much less to an attacker.
+	restricted, err := restrictedCopy(primary)
+	if err != nil {
+		return 0, fmt.Errorf("CreateRestrictedToken: %w", err)
+	}
+	defer restricted.Close()
 	desktop, _ := windows.UTF16PtrFromString(`winsta0\default`)
 	line, err := windows.UTF16PtrFromString(cmdline)
 	if err != nil {
@@ -139,7 +147,7 @@ func launchInSession(session uint32, exe, cmdline string) (windows.Handle, error
 	si := windows.StartupInfo{Desktop: desktop}
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
-	if err := windows.CreateProcessAsUser(primary, nil, line, nil, nil, false, windows.CREATE_NO_WINDOW|windows.CREATE_UNICODE_ENVIRONMENT, nil, nil, &si, &pi); err != nil {
+	if err := windows.CreateProcessAsUser(restricted, nil, line, nil, nil, false, windows.CREATE_NO_WINDOW|windows.CREATE_UNICODE_ENVIRONMENT, nil, nil, &si, &pi); err != nil {
 		return 0, fmt.Errorf("CreateProcessAsUser: %w", err)
 	}
 	windows.CloseHandle(pi.Thread)
@@ -208,3 +216,16 @@ type helperPresence struct{}
 func (helperPresence) Supported() bool                  { return true }
 func (helperPresence) Capture(int) (*image.RGBA, error) { return nil, errNoDesktop }
 func (helperPresence) Do(e inputEvent) error            { return errNoDesktop }
+
+var procCreateRestrictedToken = windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateRestrictedToken")
+
+// restrictedCopy is a copy of the token with every privilege removed except the one every process has (SeChangeNotify).
+func restrictedCopy(t windows.Token) (windows.Token, error) {
+	const disableMaxPrivilege = 0x1
+	var out windows.Token
+	r, _, err := procCreateRestrictedToken.Call(uintptr(t), disableMaxPrivilege, 0, 0, 0, 0, 0, 0, uintptr(unsafe.Pointer(&out)))
+	if r == 0 {
+		return 0, err
+	}
+	return out, nil
+}

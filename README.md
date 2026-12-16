@@ -68,6 +68,13 @@ unsigned. Signed releases are built only by the GitHub Actions workflow in this 
   release build uses the debug key), then `./gradlew assembleRelease`. Needs JDK 17 and the Android SDK.
 - **Windows agent and installer:** see [agent/README.md](agent/README.md). Needs Go (and Inno Setup for the installer).
 
+## Security
+
+The phone app asks for the phone's own screen lock (PIN, pattern, password or fingerprint) before it opens, keeps the PC tokens
+encrypted with a key from the Android Keystore, and hides the PC's screen and commands from screenshots and the recent-apps view. The
+agent's protections are described in `agent/README.md` (Security notes). If a pairing code may have been seen by someone else, create
+a new one in the FullControl window on the PC.
+
 ## Privacy
 
 FullControl has no accounts, ads or analytics. The app talks only to the PCs you add, directly over your own network. Full policy: [docs/PRIVACY.md](docs/PRIVACY.md).
