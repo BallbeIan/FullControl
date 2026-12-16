@@ -142,6 +142,9 @@ func TestInputValidation(t *testing.T) {
 	good := []inputEvent{
 		{Type: "click", X: 0.5, Y: 0.5},
 		{Type: "click", X: 0, Y: 1, Button: "right", Double: true},
+		{Type: "down", X: 0.2, Y: 0.3},
+		{Type: "move", X: 0.4, Y: 0.3},
+		{Type: "up", X: 0.4, Y: 0.3, Button: "left"},
 		{Type: "move", X: 0.1, Y: 0.9},
 		{Type: "scroll", DY: -3},
 		{Type: "text", Text: "héllo ✓"},

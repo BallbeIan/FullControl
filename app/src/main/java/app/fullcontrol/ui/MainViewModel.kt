@@ -271,6 +271,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val inputLock = Mutex()
+
+    @Volatile private var pendingMove: InputEvent.Move? = null
+
+    /** Pointer movement while dragging: if the last one has not been sent yet it is replaced, so a slow connection never builds a queue. */
+    fun sendMove(pc: Pc, event: InputEvent.Move) {
+        val waiting = pendingMove != null
+        pendingMove = event
+        if (waiting) return
+        viewModelScope.launch {
+            inputLock.withLock {
+                val next = pendingMove ?: return@withLock
+                pendingMove = null
+                try { api(pc).input(next) } catch (e: AgentError) { }
+            }
+        }
+    }
     private var lastInputError: String? = null
 
     /** Sends a click, scroll, typing or key to the PC. Events go one at a time, in the order they were made. */

@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
@@ -89,7 +90,8 @@ import java.time.format.DateTimeFormatter
 
 /**
  * The PC's screen, with touch control. The PC sends a stream of JPEG pictures.
- * Tap = click, double tap = double click, long press = right click, drag up or down = scroll.
+ * Tap = click, two quick taps = double click, drag up or down = scroll, hold then drag = drag (move a window, select),
+ * hold and let go without moving = right click.
  */
 @Composable
 fun ScreenViewScreen(vm: MainViewModel, pcId: String) {
@@ -281,11 +283,6 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                             speed.lastTap = "waiting for a change…"
                             vm.sendInput(pc, click(it, size))
                         },
-                        onLongPress = {
-                            showRing(it)
-                            onTapped()
-                            vm.sendInput(pc, click(it, size, button = "right"))
-                        },
                     )
                 }
                 .pointerInput(pc.id) {
@@ -298,6 +295,44 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                             carried -= if (carried < 0) -step else step
                         }
                     }
+                }
+                // Last, so it sees the finger first: after a long press the finger drags instead of scrolling.
+                .pointerInput(pc.id) {
+                    var start = Offset.Zero
+                    var moved = false
+                    var last = Offset.Zero
+                    fun at(p: Offset) = click(p, size)
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            start = it
+                            last = it
+                            moved = false
+                            showRing(it)
+                            onTapped()
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            last = change.position
+                            val c = at(last)
+                            if (!moved) {
+                                moved = true
+                                val s = at(start)
+                                vm.sendInput(pc, InputEvent.Down(s.x, s.y))
+                            }
+                            vm.sendMove(pc, InputEvent.Move(c.x, c.y))
+                            ringAt = change.position
+                        },
+                        onDragEnd = {
+                            if (moved) {
+                                // the button comes up where the finger was last seen
+                                val u = at(last)
+                                vm.sendInput(pc, InputEvent.Up(u.x, u.y))
+                            } else {
+                                vm.sendInput(pc, click(start, size, button = "right"))
+                            }
+                        },
+                        onDragCancel = { if (moved) at(last).let { vm.sendInput(pc, InputEvent.Up(it.x, it.y)) } },
+                    )
                 },
         )
         if (showStats) {

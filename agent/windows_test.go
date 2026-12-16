@@ -54,3 +54,30 @@ func abs(v int32) int32 {
 	}
 	return v
 }
+
+func TestRealDragHoldsAndReleasesTheButton(t *testing.T) {
+	asyncKey := user32.NewProc("GetAsyncKeyState")
+	held := func() bool { r, _, _ := asyncKey.Call(0x01); return r&0x8000 != 0 } // VK_LBUTTON
+	if err := (osInput{}).Do(inputEvent{Type: "down", X: 0.3, Y: 0.3}); err != nil {
+		t.Skipf("Windows refused input here: %v", err)
+	}
+	defer (osInput{}).Do(inputEvent{Type: "up", X: 0.3, Y: 0.3}) // never leave the runner with a button stuck
+	if !held() {
+		t.Skip("this session does not report the button state")
+	}
+	if err := (osInput{}).Do(inputEvent{Type: "move", X: 0.5, Y: 0.5}); err != nil || !held() {
+		t.Fatalf("the button must stay down while moving (err %v)", err)
+	}
+	if err := (osInput{}).Do(inputEvent{Type: "up", X: 0.6, Y: 0.5}); err != nil {
+		t.Fatal(err)
+	}
+	if held() {
+		t.Error("the button is still down after up")
+	}
+	var p point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+	w, _, _ := procGetSystemMetrics.Call(smCxScreen)
+	if abs(p.X-int32(float64(w)*0.6)) > 3 {
+		t.Errorf("the pointer ended at x=%d, wanted about 60%% of %d", p.X, w)
+	}
+}

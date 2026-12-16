@@ -110,10 +110,10 @@ uses to switch controls on or off.
   sets how many pictures may be unacknowledged (default 8; in addition no more than about 48 KB may be unacknowledged, so a big picture is the only one in flight and the phone never shows a screen that is already old). Older apps
   (1.0) ask for `/screen` one picture at a time; app 1.1 falls back to that for agents without `/screen/stream`.
 - `POST /input` takes one event as JSON: `{"type":"click","x":0.5,"y":0.5,"button":"left","double":false}` (x, y are
-  fractions of the screen), `move`, `{"type":"scroll","dy":3}` (positive scrolls down), `{"type":"text","text":"hello"}`,
+  fractions of the screen), `move`, `down` and `up` (a mouse button pressed and let go, with `button`: that is a drag; a button left down is let go after 20 s), `{"type":"scroll","dy":3}` (positive scrolls down), `{"type":"text","text":"hello"}`,
   `{"type":"key","key":"c","modifiers":["ctrl"]}` (named keys: enter, esc, backspace, tab, delete, space, arrows, home,
   end, pageup, pagedown, win, f1 to f12). Uses `SendInput`; Windows refuses input into windows running as administrator
-  unless the agent is elevated too.
+  unless the agent is elevated too. Two left clicks within 0.7 s and about 3% of the screen of each other land on exactly the same spot, so two taps on a phone count as a double click.
 
 Errors: `401` bad token, `400` bad request, `404` unknown route or action, `405` wrong method, `501` unsupported,
 `503` screen not capturable.

@@ -5,9 +5,38 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
+	"sync"
+	"time"
 	"unicode/utf8"
 )
+
+// Two taps on a phone never land on exactly the same spot, and on a big screen that is dozens of pixels, while Windows only counts a
+// double click when the two clicks are within a few pixels of each other. So a click that follows another soon and close by is
+// placed exactly where the first one was.
+const (
+	snapWithin = 700 * time.Millisecond
+	snapX      = 0.03 // as a fraction of the screen width
+	snapY      = 0.05
+)
+
+type clickSnapper struct {
+	mu   sync.Mutex
+	at   time.Time
+	x, y float64
+}
+
+func (s *clickSnapper) snap(x, y float64, now time.Time) (float64, float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.at.IsZero() && now.Sub(s.at) < snapWithin && math.Abs(x-s.x) < snapX && math.Abs(y-s.y) < snapY {
+		s.at = now
+		return s.x, s.y
+	}
+	s.at, s.x, s.y = now, x, y
+	return x, y
+}
 
 var keyNames = map[string]bool{
 	"enter": true, "esc": true, "backspace": true, "tab": true, "delete": true, "space": true,
@@ -30,7 +59,7 @@ func (e inputEvent) validate() error {
 	switch e.Type {
 	case "move":
 		return inScreen()
-	case "click":
+	case "click", "down", "up":
 		if err := inScreen(); err != nil {
 			return err
 		}

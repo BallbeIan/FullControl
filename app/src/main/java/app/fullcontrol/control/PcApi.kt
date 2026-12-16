@@ -24,6 +24,11 @@ data class CommandResult(val output: String, val exitCode: Int)
 sealed interface InputEvent {
     data class Click(val x: Float, val y: Float, val button: String = "left", val double: Boolean = false) : InputEvent
 
+    /** A mouse button goes down, the pointer moves, the button comes up again: that is dragging (a window, a selection). */
+    data class Down(val x: Float, val y: Float, val button: String = "left") : InputEvent
+    data class Move(val x: Float, val y: Float) : InputEvent
+    data class Up(val x: Float, val y: Float, val button: String = "left") : InputEvent
+
     /** Positive [dy] scrolls down. */
     data class Scroll(val dy: Int) : InputEvent
     data class Text(val text: String) : InputEvent
@@ -139,6 +144,9 @@ class AgentPcApi(private val client: AgentClient, private val pc: Pc, private va
         when (event) {
             is InputEvent.Click -> json.put("type", "click").put("x", event.x.toDouble()).put("y", event.y.toDouble())
                 .put("button", event.button).put("double", event.double)
+            is InputEvent.Down -> json.put("type", "down").put("x", event.x.toDouble()).put("y", event.y.toDouble()).put("button", event.button)
+            is InputEvent.Move -> json.put("type", "move").put("x", event.x.toDouble()).put("y", event.y.toDouble())
+            is InputEvent.Up -> json.put("type", "up").put("x", event.x.toDouble()).put("y", event.y.toDouble()).put("button", event.button)
             is InputEvent.Scroll -> json.put("type", "scroll").put("dy", event.dy)
             is InputEvent.Text -> json.put("type", "text").put("text", event.text)
             is InputEvent.Key -> json.put("type", "key").put("key", event.key).put("modifiers", JSONArray(event.modifiers))

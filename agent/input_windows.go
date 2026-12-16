@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -147,18 +148,91 @@ func (osInput) Do(e inputEvent) error {
 	return result
 }
 
+var (
+	snapper   clickSnapper
+	dragLock  sync.Mutex
+	dragging  map[string]bool // the buttons that are held down because of a drag
+	dragTimer *time.Timer
+)
+
+// maxDrag is how long a mouse button may stay held down. If the phone vanishes in the middle of a drag, the button is let go so the PC is not
+// left with a button stuck down.
+const maxDrag = 20 * time.Second
+
+func buttonFlags(name string) (down, up uint32) {
+	switch name {
+	case "right":
+		return mouseRightDown, mouseRightUp
+	case "middle":
+		return mouseMiddleDown, mouseMiddleUp
+	}
+	return mouseLeftDown, mouseLeftUp
+}
+
+// holdWatch (re)starts the countdown that lets go of whatever is held.
+func holdWatch() {
+	dragLock.Lock()
+	defer dragLock.Unlock()
+	if dragTimer != nil {
+		dragTimer.Stop()
+	}
+	if len(dragging) == 0 {
+		return
+	}
+	dragTimer = time.AfterFunc(maxDrag, func() {
+		dragLock.Lock()
+		held := dragging
+		dragging = nil
+		dragLock.Unlock()
+		withInputDesktop(func() {
+			for b := range held {
+				_, up := buttonFlags(b)
+				mouse(up, 0, 0, 0)
+			}
+		})
+	})
+}
+
 func doInput(e inputEvent) error {
 	switch e.Type {
 	case "move":
-		return mouse(mouseMove|mouseAbsolute, e.X, e.Y, 0)
+		err := mouse(mouseMove|mouseAbsolute, e.X, e.Y, 0)
+		holdWatch() // a drag that is still moving is not abandoned
+		return err
+
+	case "down":
+		if err := mouse(mouseMove|mouseAbsolute, e.X, e.Y, 0); err != nil {
+			return err
+		}
+		down, _ := buttonFlags(e.Button)
+		if err := mouse(down, 0, 0, 0); err != nil {
+			return err
+		}
+		dragLock.Lock()
+		if dragging == nil {
+			dragging = map[string]bool{}
+		}
+		dragging[e.Button] = true
+		dragLock.Unlock()
+		holdWatch()
+		return nil
+
+	case "up":
+		if err := mouse(mouseMove|mouseAbsolute, e.X, e.Y, 0); err != nil {
+			return err
+		}
+		_, up := buttonFlags(e.Button)
+		err := mouse(up, 0, 0, 0)
+		dragLock.Lock()
+		delete(dragging, e.Button)
+		dragLock.Unlock()
+		holdWatch()
+		return err
 
 	case "click":
-		down, up := uint32(mouseLeftDown), uint32(mouseLeftUp)
-		switch e.Button {
-		case "right":
-			down, up = mouseRightDown, mouseRightUp
-		case "middle":
-			down, up = mouseMiddleDown, mouseMiddleUp
+		down, up := buttonFlags(e.Button)
+		if e.Button == "" || e.Button == "left" {
+			e.X, e.Y = snapper.snap(e.X, e.Y, time.Now())
 		}
 		if err := mouse(mouseMove|mouseAbsolute, e.X, e.Y, 0); err != nil {
 			return err
