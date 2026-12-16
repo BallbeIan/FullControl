@@ -155,13 +155,11 @@ func runGUI() int {
 		os.WriteFile(file, []byte(url), 0o600)
 	}
 
-	// The window's browser profile (its history holds this window's secret address) goes in the locked folder, not in the user's
-	// cache, where an ordinary program of the same user could read it.
-	dataDir := filepath.Join(serviceConfigDir(), "ui")
-	if err := ensureSecureDir(serviceConfigDir()); err != nil || os.MkdirAll(dataDir, 0o700) != nil {
-		dataDir, _ = os.UserCacheDir()
-		dataDir = filepath.Join(dataDir, "FullControl")
-	}
+	// The window's browser profile goes in the user's own local app data. (Not in the locked ProgramData folder: Edge's sandboxed
+	// helper processes cannot write there, which made the window fail to start. The address it holds has a secret that is new on
+	// every start, so a leftover history entry is worthless.)
+	dataDir := filepath.Join(knownFolder(windows.FOLDERID_LocalAppData, os.TempDir()), "FullControl")
+	os.MkdirAll(dataDir, 0o700)
 	view = webview2.NewWithOptions(webview2.WebViewOptions{
 		DataPath:      filepath.Join(dataDir, "webview"),
 		AutoFocus:     true,
