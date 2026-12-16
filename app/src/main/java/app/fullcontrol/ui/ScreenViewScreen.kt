@@ -225,6 +225,8 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
                     throw e
                 } catch (e: AgentError) {
                     problem = e.message ?: "Lost the picture"
+                    // The PC may have a new address after a restart: look for it before trying again.
+                    if (e is AgentError.Unreachable && vm.relocate(pc)) problem = null
                     delay(1000)
                 }
             }

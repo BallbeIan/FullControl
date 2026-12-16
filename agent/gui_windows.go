@@ -46,7 +46,7 @@ func (winBackend) Facts() uiFacts {
 	name, _ := os.Hostname()
 	return uiFacts{
 		Version: version, Installed: installed, Running: installed && stateText(state) == "running",
-		StateText: stateText(state), Port: servicePort(), Hostname: name, Hosts: localAddresses(),
+		StateText: stateText(state), Port: servicePort(), Hostname: name, Hosts: pairingHosts(),
 	}
 }
 
@@ -63,7 +63,7 @@ func (winBackend) Pairing() ([]byte, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	hosts := localAddresses()
+	hosts := pairingHosts()
 	matrix, err := qrMatrix(pairingCode(hosts, servicePort(), token, fingerprint))
 	if err != nil {
 		return nil, nil, err

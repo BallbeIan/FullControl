@@ -120,7 +120,7 @@ func runAgent(args []string) {
 		fatal(fmt.Errorf("cannot listen on port %d (is the agent already running?): %w", *port, err))
 	}
 	if *pairingPNG != "" {
-		if m, err := qrMatrix(pairingCode(localAddresses(), *port, token, fingerprint)); err == nil {
+		if m, err := qrMatrix(pairingCode(pairingHosts(), *port, token, fingerprint)); err == nil {
 			if data, err := qrPNG(m, 6); err == nil {
 				os.WriteFile(*pairingPNG, data, 0o600)
 			}
@@ -184,6 +184,8 @@ func newHandler(token string, svc services, delay time.Duration) http.Handler {
 			"agentVersion":  version,
 			"uptimeSeconds": uptimeSeconds(),
 			"capabilities":  capabilities,
+			// where this PC can be reached now: the phone keeps these, so a changed address can be found again
+			"addresses": localAddresses(),
 		})
 	})
 	mux.Handle("/power/", powerHandler(svc.pw, delay))

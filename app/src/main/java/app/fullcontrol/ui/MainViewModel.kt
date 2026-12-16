@@ -28,6 +28,7 @@ import app.fullcontrol.net.AgentClient
 import app.fullcontrol.net.AgentError
 import app.fullcontrol.net.AgentInfo
 import app.fullcontrol.net.AppUpdater
+import app.fullcontrol.net.Discovery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -178,7 +179,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Rebuilt each time from what the PC's agent last said it can do. */
     private fun api(pc: Pc): PcApi {
         val info = (status[pc.id] as? PcStatus.Online)?.info ?: return UnsupportedApi
-        return AgentPcApi(client, pc, info.capabilities)
+        // always the PC's newest address: it may have been found again at a new one since the screen was opened
+        return AgentPcApi(client, pcs.firstOrNull { it.id == pc.id } ?: pc, info.capabilities)
     }
 
     fun supports(pc: Pc, feature: Feature) = api(pc).supports(feature)
@@ -310,16 +312,60 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.save(pcs)
     }
 
-    private suspend fun check(pc: Pc): PcStatus {
+    private suspend fun check(start: Pc): PcStatus {
+        val pc = pcs.firstOrNull { it.id == start.id } ?: start
         return try {
-            PcStatus.Online(client.info(pc))
+            val info = client.info(pc)
+            remember(pc, pc.host, info.addresses)
+            PcStatus.Online(info)
         } catch (e: AgentError) {
             when (e) {
                 is AgentError.Unauthorized -> PcStatus.BadToken
                 is AgentError.CertMismatch -> PcStatus.CertChanged
-                else -> PcStatus.Offline
+                else -> locate(pc) ?: PcStatus.Offline
             }
         }
+    }
+
+    private val lastSearch = HashMap<String, Long>()
+
+    /**
+     * The PC stopped answering at its saved address (a restart can give it a new one). Try its other known addresses and its name,
+     * then search the home network for it by its certificate. If it is found the new address is saved, and the PC is online again.
+     */
+    private suspend fun locate(pc: Pc): PcStatus? {
+        val finder = AgentClient(timeoutMs = 1500)
+        for (host in pc.knownHosts.filter { it != pc.host }) {
+            val info = runCatching { finder.info(pc.copy(host = host)) }.getOrNull() ?: continue
+            remember(pc, host, info.addresses)
+            return PcStatus.Online(info)
+        }
+        val now = System.currentTimeMillis()
+        if (now - (lastSearch[pc.id] ?: 0L) < 60_000) return null // a PC that is simply switched off is not searched for every refresh
+        lastSearch[pc.id] = now
+        val quick = AgentClient(timeoutMs = 700)
+        val address = Discovery.find(pc.fingerprint, Discovery.localNetworks(), except = (pc.knownHosts + pc.host).toSet()) {
+            runCatching { quick.fingerprintOf(it, pc.port) }.getOrNull()
+        } ?: return null
+        val info = runCatching { finder.info(pc.copy(host = address)) }.getOrNull() ?: return null
+        remember(pc, address, info.addresses)
+        return PcStatus.Online(info)
+    }
+
+    /** Saves [host] as the PC's address, and everything the PC says about its own addresses as other ways to find it. */
+    private fun remember(pc: Pc, host: String, addresses: List<String>) {
+        val current = pcs.firstOrNull { it.id == pc.id } ?: return
+        val known = (listOf(host) + addresses + current.knownHosts).distinct().take(8)
+        if (current.host == host && current.knownHosts == known) return
+        pcs = pcs.map { if (it.id == pc.id) it.copy(host = host, knownHosts = known) else it }
+        store.save(pcs)
+    }
+
+    /** For the screen view: the stream was lost, so look for the PC at another address. True if it was found. */
+    suspend fun relocate(pc: Pc): Boolean {
+        val result = withContext(Dispatchers.IO) { check(pc) }
+        if (pcs.any { it.id == pc.id }) status[pc.id] = result
+        return result is PcStatus.Online
     }
 
     // ---- Adding a PC: address, then confirm the certificate fingerprint, then the token ----
@@ -375,7 +421,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { client.info(candidate) } }
             result.onSuccess { info ->
-                val pc = candidate.copy(name = info.name.ifBlank { candidate.host })
+                val pc = candidate.copy(name = info.name.ifBlank { candidate.host }, knownHosts = info.addresses)
                 pcs = pcs + pc
                 store.save(pcs)
                 status[pc.id] = PcStatus.Online(info)
@@ -414,7 +460,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     continue
                 }
                 // Scanning the same PC again replaces its entry (new token, or a different address) instead of duplicating it.
-                val pc = candidate.copy(name = info.name.ifBlank { candidate.name })
+                val pc = candidate.copy(name = info.name.ifBlank { candidate.name }, knownHosts = (link.hosts + info.addresses).distinct())
                 pcs = pcs.filterNot { it.fingerprint == pc.fingerprint } + pc
                 store.save(pcs)
                 status[pc.id] = PcStatus.Online(info)

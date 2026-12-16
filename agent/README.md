@@ -88,7 +88,7 @@ All need the token. `/info` lists what this agent can do in `capabilities` (`pow
 uses to switch controls on or off.
 
 - `GET /ping` returns `{"ok":true}`
-- `GET /info` returns PC name, OS, architecture, agent version, uptime in seconds and `capabilities`
+- `GET /info` returns PC name, OS, architecture, agent version, uptime in seconds, `capabilities` and `addresses` (its IPv4 addresses now; the apps keep them, and if a PC stops answering at its saved address they try these, its name, and finally search the home network for the PC by its certificate fingerprint)
 - `POST /power/<lock|sleep|restart|shutdown>` answers `{"ok":true,"action":...}` straight away and acts 0.7 s later (so the
   reply gets out before the PC goes down). Lock uses `LockWorkStation`, sleep `SetSuspendState`, restart and shutdown
   `shutdown.exe /f /t 0` (`/f` closes apps that would otherwise block it).

@@ -9,6 +9,8 @@ struct Pc: Identifiable, Equatable {
     var port: Int
     var token: String
     var fingerprint: String
+    /// Every address this PC has been seen at (and its name), tried when `host` stops answering.
+    var knownHosts: [String] = []
 }
 
 /// A saved command with a friendly name. Shortcuts are shared by all PCs.
@@ -29,6 +31,7 @@ final class PcStore {
         var host: String
         var port: Int
         var fingerprint: String
+        var knownHosts: [String]?
     }
 
     init(defaults: UserDefaults = .standard, service: String = "app.fullcontrol.ios.tokens") {
@@ -40,7 +43,7 @@ final class PcStore {
         guard let data = defaults.data(forKey: key), let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return [] }
         return stored.compactMap { s in
             guard let token = token(s.id) else { return nil }
-            return Pc(id: s.id, name: s.name, host: s.host, port: s.port, token: token, fingerprint: s.fingerprint)
+            return Pc(id: s.id, name: s.name, host: s.host, port: s.port, token: token, fingerprint: s.fingerprint, knownHosts: s.knownHosts ?? [])
         }
     }
 
@@ -48,7 +51,7 @@ final class PcStore {
         let previous = (defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Stored].self, from: $0) }) ?? []
         for old in previous where !pcs.contains(where: { $0.id == old.id }) { deleteToken(old.id) }
         for pc in pcs { writeToken(pc.id, pc.token) }
-        let stored = pcs.map { Stored(id: $0.id, name: $0.name, host: $0.host, port: $0.port, fingerprint: $0.fingerprint) }
+        let stored = pcs.map { Stored(id: $0.id, name: $0.name, host: $0.host, port: $0.port, fingerprint: $0.fingerprint, knownHosts: $0.knownHosts) }
         defaults.set(try? JSONEncoder().encode(stored), forKey: key)
     }
 

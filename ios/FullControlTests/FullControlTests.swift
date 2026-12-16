@@ -145,3 +145,41 @@ final class PinningTests: XCTestCase {
         XCTAssertTrue(store.load().isEmpty)
     }
 }
+
+final class DiscoveryTests: XCTestCase {
+    let net24 = Discovery.Network(address: "192.168.1.20", prefix: 24)
+
+    func testASlash24HasEveryOtherAddressButNotTheNetworkOrBroadcast() {
+        let c = Discovery.candidates(net24)
+        XCTAssertEqual(c.count, 253)
+        XCTAssertFalse(c.contains("192.168.1.20"))
+        XCTAssertFalse(c.contains("192.168.1.0"))
+        XCTAssertFalse(c.contains("192.168.1.255"))
+        XCTAssertTrue(c.contains("192.168.1.1") && c.contains("192.168.1.254"))
+    }
+
+    func testBigNetworksAreCutDown() {
+        let c = Discovery.candidates(Discovery.Network(address: "10.1.2.3", prefix: 8))
+        XCTAssertEqual(c.count, 1021)
+        XCTAssertTrue(c.allSatisfy { $0.hasPrefix("10.1.") })
+    }
+
+    func testOnlyHomeNetworksAreScanned() {
+        XCTAssertTrue(Discovery.isHomeAddress("192.168.0.5") && Discovery.isHomeAddress("10.0.0.7") && Discovery.isHomeAddress("172.16.3.4"))
+        XCTAssertFalse(Discovery.isHomeAddress("100.101.102.103"))
+        XCTAssertFalse(Discovery.isHomeAddress("172.32.0.1"))
+        XCTAssertFalse(Discovery.isHomeAddress("8.8.8.8"))
+    }
+
+    func testFindsThePcByItsCertificateNotAnotherMachine() async {
+        let found = await Discovery.find(fingerprint: "abc123", networks: [net24]) { host in
+            host == "192.168.1.77" ? "ABC123" : (host == "192.168.1.5" ? "ffff" : nil)
+        }
+        XCTAssertEqual(found, "192.168.1.77")
+    }
+
+    func testNothingMatchingGivesNil() async {
+        let found = await Discovery.find(fingerprint: "abc", networks: [net24], except: ["192.168.1.9"]) { _ in nil }
+        XCTAssertNil(found)
+    }
+}

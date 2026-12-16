@@ -121,7 +121,7 @@ struct CommandsView: View {
         running = true; output = nil
         Task {
             do {
-                let r = try await model.client.run(pc, command: command.trimmingCharacters(in: .whitespaces))
+                let r = try await model.client.run(model.current(pc), command: command.trimmingCharacters(in: .whitespaces))
                 var text = r.output.isEmpty ? "(no output)" : r.output
                 if r.truncated { text += "\n… output cut short" }
                 if r.timedOut { text += "\n… stopped: it took too long" } else if r.exitCode != 0 { text += "\n(exit code \(r.exitCode))" }

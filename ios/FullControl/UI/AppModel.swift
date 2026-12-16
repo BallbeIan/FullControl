@@ -74,14 +74,52 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func refresh(_ pc: Pc) async {
-        if status[pc.id] == nil { status[pc.id] = .checking }
+    func refresh(_ start: Pc) async {
+        if status[start.id] == nil { status[start.id] = .checking }
+        let pc = pcs.first { $0.id == start.id } ?? start
         do {
             let info = try await client.info(pc)
+            remember(pc, host: pc.host, addresses: info.addresses)
             if pcs.contains(where: { $0.id == pc.id }) { status[pc.id] = .online(info) }
         } catch {
-            if pcs.contains(where: { $0.id == pc.id }) { status[pc.id] = .offline }
+            if case AgentError.unauthorized = error { if pcs.contains(where: { $0.id == pc.id }) { status[pc.id] = .offline }; return }
+            if case AgentError.certMismatch = error { if pcs.contains(where: { $0.id == pc.id }) { status[pc.id] = .offline }; return }
+            let found = await locate(pc)
+            if pcs.contains(where: { $0.id == pc.id }) { status[pc.id] = found.map { .online($0) } ?? .offline }
         }
+    }
+
+    private var lastSearch: [String: Date] = [:]
+
+    /// The PC stopped answering at its saved address (a restart can give it a new one). Try its other known addresses and its name,
+    /// then search the home network for it by its certificate. If it is found the new address is saved.
+    private func locate(_ pc: Pc) async -> AgentInfo? {
+        let finder = AgentClient(timeout: 1.5)
+        for host in pc.knownHosts where host != pc.host {
+            var candidate = pc; candidate.host = host
+            if let info = try? await finder.info(candidate) { remember(pc, host: host, addresses: info.addresses); return info }
+        }
+        if let last = lastSearch[pc.id], Date().timeIntervalSince(last) < 60 { return nil } // a PC that is simply switched off is not searched for every refresh
+        lastSearch[pc.id] = Date()
+        let quick = AgentClient(timeout: 0.7)
+        let port = pc.port
+        let address = await Discovery.find(fingerprint: pc.fingerprint, networks: Discovery.localNetworks(),
+                                           except: Set(pc.knownHosts + [pc.host])) { try? await quick.fingerprintOf(host: $0, port: port) }
+        guard let address else { return nil }
+        var candidate = pc; candidate.host = address
+        guard let info = try? await finder.info(candidate) else { return nil }
+        remember(pc, host: address, addresses: info.addresses)
+        return info
+    }
+
+    /// Saves `host` as the PC's address, and everything the PC says about its own addresses as other ways to find it.
+    private func remember(_ pc: Pc, host: String, addresses: [String]) {
+        guard let index = pcs.firstIndex(where: { $0.id == pc.id }) else { return }
+        let known = Array(NSOrderedSet(array: [host] + addresses + pcs[index].knownHosts).array.compactMap { $0 as? String }.prefix(8))
+        if pcs[index].host == host && pcs[index].knownHosts == known { return }
+        pcs[index].host = host
+        pcs[index].knownHosts = known
+        store.save(pcs)
     }
 
     func supports(_ pc: Pc, _ feature: String) -> Bool {
@@ -101,8 +139,9 @@ final class AppModel: ObservableObject {
         let info = try await client.info(draft)
         var pc = draft
         pc.name = info.name
+        pc.knownHosts = Array(NSOrderedSet(array: [host] + info.addresses).array.compactMap { $0 as? String })
         if let existing = pcs.firstIndex(where: { $0.fingerprint == fingerprint }) {
-            pc = Pc(id: pcs[existing].id, name: info.name, host: host, port: port, token: token, fingerprint: fingerprint)
+            pc = Pc(id: pcs[existing].id, name: info.name, host: host, port: port, token: token, fingerprint: fingerprint, knownHosts: pc.knownHosts)
             pcs[existing] = pc
         } else {
             pcs.append(pc)
@@ -116,16 +155,23 @@ final class AppModel: ObservableObject {
     func pair(_ link: PairingLink) async throws -> Pc {
         var last: Error = AgentError.unreachable
         for host in link.hosts {
-            do { return try await add(host: host, port: link.port, token: link.token, fingerprint: link.fingerprint) } catch { last = error }
+            do {
+                let pc = try await add(host: host, port: link.port, token: link.token, fingerprint: link.fingerprint)
+                remember(pc, host: host, addresses: link.hosts) // the code's other addresses and the PC's name are ways to find it again
+                return pcs.first { $0.id == pc.id } ?? pc
+            } catch { last = error }
         }
         throw last
     }
+
+    /// The PC with its newest address: it may have been found again at a new one since a screen was opened.
+    func current(_ pc: Pc) -> Pc { pcs.first { $0.id == pc.id } ?? pc }
 
     // MARK: Actions
 
     func power(_ pc: Pc, _ action: PowerAction) async {
         do {
-            try await client.power(pc, action.rawValue)
+            try await client.power(current(pc), action.rawValue)
             if action == .lock {
                 say("\(pc.name) is locked")
             } else {
@@ -146,7 +192,7 @@ final class AppModel: ObservableObject {
     }
 
     func sendInput(_ pc: Pc, _ event: InputEvent) async {
-        do { try await client.input(pc, event.json) } catch { say(error.localizedDescription) }
+        do { try await client.input(current(pc), event.json) } catch { say(error.localizedDescription) }
     }
 
     func saveShortcut(name: String, command: String) {

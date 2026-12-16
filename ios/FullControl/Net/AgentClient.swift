@@ -28,6 +28,8 @@ struct AgentInfo: Equatable {
     var agentVersion: String
     var uptimeSeconds: Int64
     var capabilities: Set<String>
+    /// The PC's addresses as it sees them now (agent 1.15 and newer).
+    var addresses: [String] = []
 }
 
 func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
@@ -194,7 +196,8 @@ final class AgentClient {
             arch: json["arch"] as? String ?? "",
             agentVersion: json["agentVersion"] as? String ?? "",
             uptimeSeconds: (json["uptimeSeconds"] as? NSNumber)?.int64Value ?? -1,
-            capabilities: Set((json["capabilities"] as? [String]) ?? [])
+            capabilities: Set((json["capabilities"] as? [String]) ?? []),
+            addresses: (json["addresses"] as? [String]) ?? []
         )
     }
 

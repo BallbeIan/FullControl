@@ -26,6 +26,8 @@ data class AgentInfo(
     val uptimeSeconds: Long,
     /** What the agent can do, e.g. "power". Empty for agents older than 0.5. */
     val capabilities: Set<String> = emptySet(),
+    /** The PC's addresses as it sees them now (agent 1.15 and newer). */
+    val addresses: List<String> = emptyList(),
 )
 
 /** Why talking to an agent failed. */
@@ -87,6 +89,7 @@ class AgentClient(private val timeoutMs: Int = 4000) {
                 agentVersion = json.optString("agentVersion"),
                 uptimeSeconds = json.optLong("uptimeSeconds", -1),
                 capabilities = if (capabilities == null) emptySet() else (0 until capabilities.length()).map { capabilities.getString(it) }.toSet(),
+                addresses = json.optJSONArray("addresses")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
             )
         } catch (e: org.json.JSONException) {
             throw AgentError.Other("The PC sent an unexpected reply")

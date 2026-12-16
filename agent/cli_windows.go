@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"strings"
 	"syscall"
@@ -101,20 +100,6 @@ func relaunchElevated(args ...string) error {
 	return nil
 }
 
-// localAddresses lists this PC's usable IPv4 addresses (the ones the phone could connect to).
-func localAddresses() []string {
-	var out []string
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		if ipnet, ok := a.(*net.IPNet); ok {
-			if ip := ipnet.IP.To4(); ip != nil && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
-				out = append(out, ip.String())
-			}
-		}
-	}
-	return out
-}
-
 // showPairing presents how to add this PC to the phone: in a terminal it prints the details and a QR code made of
 // block characters; otherwise (double-clicked) it opens a window with the QR code. The window deliberately doesn't show
 // the token as text: it is scanned, not typed.
@@ -123,7 +108,7 @@ func showPairing(headline, token, fingerprint string, port int) error {
 		return nil
 	}
 	name, _ := os.Hostname()
-	hosts := localAddresses()
+	hosts := pairingHosts()
 	matrix, err := qrMatrix(pairingCode(hosts, port, token, fingerprint))
 	if err != nil {
 		return err

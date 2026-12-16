@@ -8,5 +8,7 @@ data class Pc(
     val port: Int,
     val token: String,
     val fingerprint: String,
+    /** Every address this PC has been seen at (and its name), tried when [host] stops answering. */
+    val knownHosts: List<String> = emptyList(),
     /** A made-up PC for trying out the app: never contacts the network. */
 )

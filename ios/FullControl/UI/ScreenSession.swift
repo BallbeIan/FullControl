@@ -43,7 +43,7 @@ final class ScreenSession: ObservableObject {
         while !Task.isCancelled {
             if polling { await poll(client, width); return }
             do {
-                let stream = try await client.openScreenStream(pc, width: width)
+                let stream = try await client.openScreenStream(model.current(pc), width: width)
                 problem = nil
                 defer { stream.close() }
                 try await read(stream)
@@ -56,6 +56,8 @@ final class ScreenSession: ObservableObject {
                 problem = (error as? AgentError)?.errorDescription ?? "Lost connection to the computer"
                 if case AgentError.unauthorized = error { return }
                 if case AgentError.certMismatch = error { return }
+                // The PC may have a new address after a restart: look for it before trying again.
+                await model.refresh(pc)
             }
             try? await Task.sleep(nanoseconds: 700_000_000)
         }
@@ -94,7 +96,7 @@ final class ScreenSession: ObservableObject {
     private func poll(_ client: AgentClient, _ width: Int) async {
         while !Task.isCancelled {
             do {
-                let bytes = try await client.screen(pc, width: width)
+                let bytes = try await client.screen(model.current(pc), width: width)
                 if let cg = Self.decode(bytes) { image = cg; problem = nil }
             } catch {
                 problem = (error as? AgentError)?.errorDescription ?? "Lost connection to the computer"
