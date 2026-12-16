@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var lock: AppLock
     @Environment(\.scenePhase) private var scenePhase
     @State private var adding = false
     @State private var removing: Pc?
@@ -25,6 +26,11 @@ struct HomeView: View {
                             Button("Check again") { Task { await model.refresh(pc) } }
                             Button("Remove", role: .destructive) { removing = pc }
                         }
+                }
+            }
+            if lock.available {
+                Section(footer: Text("Asks for the device passcode or Face ID / Touch ID when the app opens and after a minute away.")) {
+                    Toggle("Ask for the device passcode", isOn: $lock.enabled)
                 }
             }
             Section {

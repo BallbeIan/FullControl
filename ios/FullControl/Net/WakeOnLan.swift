@@ -7,7 +7,7 @@ import Foundation
 enum WakeOnLan {
     /// "aa:bb:cc:dd:ee:ff" (or with dashes) to six bytes, or nil if it isn't one.
     static func parseMac(_ text: String) -> [UInt8]? {
-        let parts = text.trimmingCharacters(in: .whitespaces).split(whereSeparator: { $0 == ":" || $0 == "-" }, omittingEmptySubsequences: false)
+        let parts = text.trimmingCharacters(in: .whitespaces).split(omittingEmptySubsequences: false, whereSeparator: { $0 == ":" || $0 == "-" })
         guard parts.count == 6, parts.allSatisfy({ $0.count == 2 }) else { return nil }
         let bytes = parts.compactMap { UInt8($0, radix: 16) }
         return bytes.count == 6 ? bytes : nil

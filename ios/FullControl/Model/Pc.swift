@@ -44,16 +44,17 @@ final class PcStore {
 
     func load() -> [Pc] {
         guard let data = defaults.data(forKey: key), let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return [] }
-        return stored.compactMap { s in
-            guard let token = token(s.id) else { return nil }
-            return Pc(id: s.id, name: s.name, host: s.host, port: s.port, token: token, fingerprint: s.fingerprint, knownHosts: s.knownHosts ?? [], macs: s.macs ?? [])
+        // A PC whose token can't be read stays in the list with an empty token ("needs pairing again"): dropping it here would delete it
+        // for good at the next save, and the Keychain can fail for a moment (early after a restart, say).
+        return stored.map { s in
+            Pc(id: s.id, name: s.name, host: s.host, port: s.port, token: token(s.id) ?? "", fingerprint: s.fingerprint, knownHosts: s.knownHosts ?? [], macs: s.macs ?? [])
         }
     }
 
     func save(_ pcs: [Pc]) {
         let previous = (defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Stored].self, from: $0) }) ?? []
         for old in previous where !pcs.contains(where: { $0.id == old.id }) { deleteToken(old.id) }
-        for pc in pcs { writeToken(pc.id, pc.token) }
+        for pc in pcs where !pc.token.isEmpty { writeToken(pc.id, pc.token) } // an empty token is "could not be read": never overwrite the stored one with it
         let stored = pcs.map { Stored(id: $0.id, name: $0.name, host: $0.host, port: $0.port, fingerprint: $0.fingerprint, knownHosts: $0.knownHosts, macs: $0.macs) }
         defaults.set(try? JSONEncoder().encode(stored), forKey: key)
     }

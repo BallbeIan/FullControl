@@ -39,7 +39,7 @@ func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(fo
 /// Trusts exactly one certificate: the one whose SHA-256 fingerprint was stored with the PC (the agent's certificate is
 /// self-signed, so the system's trust store is no use). With no expected fingerprint it accepts any certificate and only
 /// records what it was, which is how a new PC's fingerprint is read before the user confirms it.
-final class PinningDelegate: NSObject, URLSessionDelegate {
+final class PinningDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     let expected: String?
     private let lock = NSLock()
     private var _seen: String?
@@ -73,6 +73,12 @@ final class PinningDelegate: NSObject, URLSessionDelegate {
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let (disposition, credential) = evaluate(challenge)
         completionHandler(disposition, credential)
+    }
+
+    /// Never follow a redirect: the token must only ever go to the pinned PC.
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 
@@ -399,6 +405,11 @@ final class ScreenStream: NSObject, URLSessionDataDelegate {
         completionHandler(disposition, credential)
     }
 
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil) // never follow a redirect: the token must only ever go to the pinned PC
+    }
+
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -472,7 +483,7 @@ final class ScreenStream: NSObject, URLSessionDataDelegate {
             if done { return }
             let started = Date()
             do {
-                let reply = try await client.call(pc, "POST", "/screen/ack?id=\(id)&n=\(n)")
+                let reply = try await client.call(pc, "POST", "/screen/ack?id=\(id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")&n=\(n)")
                 let ms = Int(Date().timeIntervalSince(started) * 1000)
                 acks.record(ok: reply.code == 204, ms: ms, error: reply.code == 204 ? nil : "answer \(reply.code)", agentStats: reply.agentStats)
             } catch {

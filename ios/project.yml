@@ -9,7 +9,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.15"        # the release workflow replaces this with the tag's version
+    MARKETING_VERSION: "1.20"        # the release workflow replaces this with the tag's version
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"    # iPhone and iPad
 targets:
@@ -28,6 +28,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSCameraUsageDescription: "FullControl uses the camera only to scan the QR code that adds a PC. Pictures are not saved or sent anywhere."
+        NSFaceIDUsageDescription: "FullControl uses Face ID to keep your PCs private when the app opens."
         NSLocalNetworkUsageDescription: "FullControl connects to the PCs you add on your local network."
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
