@@ -88,6 +88,7 @@ nav button:hover { background: var(--fill); }
   <div class="section">Manage</div>
   <div class="group">
     <div class="row tap" onclick="post('open-log')"><div class="squircle" style="background:var(--blue)"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/></svg></div><div class="grow title">Open the log</div></div>
+    <div class="row tap" onclick="post('wake-setup')"><div class="squircle" style="background:var(--teal,#30B0C7)"><svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.5a7 7 0 1 0 9 0"/></svg></div><div class="grow"><div class="title">Prepare for Wake-on-LAN</div><div class="sub">Lets a phone switch this PC on from sleep or off</div></div></div>
     <div class="row tap" id="uninstall-row" onclick="askUninstall()"><div class="squircle" style="background:var(--red)"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></div><div class="grow title" style="color:var(--red)">Uninstall FullControl</div></div>
   </div>
 </section>
@@ -177,7 +178,7 @@ function render() {
   $("setup").classList.toggle("hidden", st.installed);
   $("setup").disabled = !!st.busy;
   $("uninstall-row").classList.toggle("hidden", !st.installed);
-  notice($("notice-pc"), st.error, true);
+  notice($("notice-pc"), st.error || st.note, !!st.error);
   loadQR(false);
 
   const u = st.update, title = $("up-title"), sub = $("up-sub"), icon = $("up-icon");

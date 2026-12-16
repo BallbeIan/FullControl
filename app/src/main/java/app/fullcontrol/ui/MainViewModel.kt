@@ -29,6 +29,7 @@ import app.fullcontrol.net.AgentError
 import app.fullcontrol.net.AgentInfo
 import app.fullcontrol.net.AppUpdater
 import app.fullcontrol.net.Discovery
+import app.fullcontrol.net.WakeOnLan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -316,7 +317,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val pc = pcs.firstOrNull { it.id == start.id } ?: start
         return try {
             val info = client.info(pc)
-            remember(pc, pc.host, info.addresses)
+            remember(pc, pc.host, info.addresses, info.macs)
             PcStatus.Online(info)
         } catch (e: AgentError) {
             when (e) {
@@ -337,7 +338,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val finder = AgentClient(timeoutMs = 1500)
         for (host in pc.knownHosts.filter { it != pc.host }) {
             val info = runCatching { finder.info(pc.copy(host = host)) }.getOrNull() ?: continue
-            remember(pc, host, info.addresses)
+            remember(pc, host, info.addresses, info.macs)
             return PcStatus.Online(info)
         }
         val now = System.currentTimeMillis()
@@ -348,17 +349,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { quick.fingerprintOf(it, pc.port) }.getOrNull()
         } ?: return null
         val info = runCatching { finder.info(pc.copy(host = address)) }.getOrNull() ?: return null
-        remember(pc, address, info.addresses)
+        remember(pc, address, info.addresses, info.macs)
         return PcStatus.Online(info)
     }
 
     /** Saves [host] as the PC's address, and everything the PC says about its own addresses as other ways to find it. */
-    private fun remember(pc: Pc, host: String, addresses: List<String>) {
+    private fun remember(pc: Pc, host: String, addresses: List<String>, macs: List<String> = emptyList()) {
         val current = pcs.firstOrNull { it.id == pc.id } ?: return
         val known = (listOf(host) + addresses + current.knownHosts).distinct().take(8)
-        if (current.host == host && current.knownHosts == known) return
-        pcs = pcs.map { if (it.id == pc.id) it.copy(host = host, knownHosts = known) else it }
+        val cards = macs.ifEmpty { current.macs } // an older agent doesn't say: keep what was learned before
+        if (current.host == host && current.knownHosts == known && current.macs == cards) return
+        pcs = pcs.map { if (it.id == pc.id) it.copy(host = host, knownHosts = known, macs = cards) else it }
         store.save(pcs)
+    }
+
+    /**
+     * Wake-on-LAN: broadcasts the magic packet for the PC's network cards, then checks every 5 seconds (up to 3 minutes) so the
+     * PC turns green when it is back. Works only on the PC's own network, and only if the PC is set up for it.
+     */
+    fun wake(pc: Pc) {
+        val macs = (pcs.firstOrNull { it.id == pc.id } ?: pc).macs
+        if (macs.isEmpty()) return say("This app doesn't know ${pc.name}'s hardware address yet. Open it once while the PC is on, with agent 1.17 or newer.")
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { WakeOnLan.send(macs, Discovery.localNetworks()) }
+            say("Wake signal sent to ${pc.name}…")
+            status[pc.id] = PcStatus.Checking
+            for (attempt in 1..36) {
+                delay(5_000)
+                val now = withContext(Dispatchers.IO) { check(pc) }
+                if (pcs.none { it.id == pc.id }) return@launch
+                status[pc.id] = now
+                if (now is PcStatus.Online) { say("${pc.name} is awake"); return@launch }
+                if (attempt == 36) say("${pc.name} didn't wake up. Is Wake-on-LAN switched on in its BIOS and Windows, and is it on the same network?")
+            }
+        }
     }
 
     /** For the screen view: the stream was lost, so look for the PC at another address. True if it was found. */
@@ -421,7 +445,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { client.info(candidate) } }
             result.onSuccess { info ->
-                val pc = candidate.copy(name = info.name.ifBlank { candidate.host }, knownHosts = info.addresses)
+                val pc = candidate.copy(name = info.name.ifBlank { candidate.host }, knownHosts = info.addresses, macs = info.macs)
                 pcs = pcs + pc
                 store.save(pcs)
                 status[pc.id] = PcStatus.Online(info)
@@ -460,7 +484,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     continue
                 }
                 // Scanning the same PC again replaces its entry (new token, or a different address) instead of duplicating it.
-                val pc = candidate.copy(name = info.name.ifBlank { candidate.name }, knownHosts = (link.hosts + info.addresses).distinct())
+                val pc = candidate.copy(name = info.name.ifBlank { candidate.name }, knownHosts = (link.hosts + info.addresses).distinct(), macs = info.macs)
                 pcs = pcs.filterNot { it.fingerprint == pc.fingerprint } + pc
                 store.save(pcs)
                 status[pc.id] = PcStatus.Online(info)

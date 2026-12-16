@@ -49,7 +49,7 @@ in an iPad simulator but not yet tried on a real iPad.
 
 - Real hardware testing so far is limited to Windows build machines in CI; please report problems with specific hardware
   (multiple monitors, high-DPI screens, the sign-in screen) as issues.
-- Media keys and volume, Wake-on-LAN, and a log of remote actions on the PC.
+- Media keys and volume, and a log of remote actions on the PC.
 - The agent shows the main monitor only, and cannot send input to UAC prompts.
 
 ## Code signing policy

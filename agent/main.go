@@ -186,6 +186,8 @@ func newHandler(token string, svc services, delay time.Duration) http.Handler {
 			"capabilities":  capabilities,
 			// where this PC can be reached now: the phone keeps these, so a changed address can be found again
 			"addresses": localAddresses(),
+			// hardware addresses, so the phone can wake this PC with a Wake-on-LAN packet while it is off
+			"macs": wakeAddresses(),
 		})
 	})
 	mux.Handle("/power/", powerHandler(svc.pw, delay))

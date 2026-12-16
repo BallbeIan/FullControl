@@ -14,6 +14,19 @@ struct DetailView: View {
 
     var body: some View {
         List {
+            if case .offline = status {
+                Section {
+                    Button { Task { await model.wake(pc) } } label: {
+                        Label { VStack(alignment: .leading) {
+                            Text("Wake up this PC").font(.headline)
+                            Text(model.current(pc).macs.isEmpty ? "Needs the PC to be seen online once with agent 1.17 or newer"
+                                 : "Sends a Wake-on-LAN signal over your network").font(.subheadline).foregroundStyle(.secondary)
+                        } } icon: { Image(systemName: "power") }
+                    }.disabled(model.current(pc).macs.isEmpty)
+                } footer: {
+                    Text("Works on the same network as the PC (not through Tailscale). The PC must be set up for it: in the FullControl window on the PC choose Prepare for Wake-on-LAN, and switch on Wake on LAN in its BIOS.")
+                }
+            }
             Section {
                 NavigationLink {
                     ScreenView(pc: pc)

@@ -59,6 +59,10 @@ func (f *fakeBackend) CheckUpdate() (string, bool, error) {
 }
 func (f *fakeBackend) StartUpdate(latest string) error { f.record("update " + latest); return nil }
 func (f *fakeBackend) OpenLog() error                  { f.record("log"); return nil }
+func (f *fakeBackend) PrepareWake() (string, error) {
+	f.record("wake")
+	return "Wake-on-LAN is on for Ethernet.", nil
+}
 
 type guiHarness struct {
 	srv    *uiServer

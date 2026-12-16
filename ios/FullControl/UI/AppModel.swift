@@ -79,7 +79,7 @@ final class AppModel: ObservableObject {
         let pc = pcs.first { $0.id == start.id } ?? start
         do {
             let info = try await client.info(pc)
-            remember(pc, host: pc.host, addresses: info.addresses)
+            remember(pc, host: pc.host, addresses: info.addresses, macs: info.macs)
             if pcs.contains(where: { $0.id == pc.id }) { status[pc.id] = .online(info) }
         } catch {
             if case AgentError.unauthorized = error { if pcs.contains(where: { $0.id == pc.id }) { status[pc.id] = .offline }; return }
@@ -97,7 +97,7 @@ final class AppModel: ObservableObject {
         let finder = AgentClient(timeout: 1.5)
         for host in pc.knownHosts where host != pc.host {
             var candidate = pc; candidate.host = host
-            if let info = try? await finder.info(candidate) { remember(pc, host: host, addresses: info.addresses); return info }
+            if let info = try? await finder.info(candidate) { remember(pc, host: host, addresses: info.addresses, macs: info.macs); return info }
         }
         if let last = lastSearch[pc.id], Date().timeIntervalSince(last) < 60 { return nil } // a PC that is simply switched off is not searched for every refresh
         lastSearch[pc.id] = Date()
@@ -108,17 +108,19 @@ final class AppModel: ObservableObject {
         guard let address else { return nil }
         var candidate = pc; candidate.host = address
         guard let info = try? await finder.info(candidate) else { return nil }
-        remember(pc, host: address, addresses: info.addresses)
+        remember(pc, host: address, addresses: info.addresses, macs: info.macs)
         return info
     }
 
     /// Saves `host` as the PC's address, and everything the PC says about its own addresses as other ways to find it.
-    private func remember(_ pc: Pc, host: String, addresses: [String]) {
+    private func remember(_ pc: Pc, host: String, addresses: [String], macs: [String] = []) {
         guard let index = pcs.firstIndex(where: { $0.id == pc.id }) else { return }
         let known = Array(NSOrderedSet(array: [host] + addresses + pcs[index].knownHosts).array.compactMap { $0 as? String }.prefix(8))
-        if pcs[index].host == host && pcs[index].knownHosts == known { return }
+        let cards = macs.isEmpty ? pcs[index].macs : macs // an older agent doesn't say: keep what was learned before
+        if pcs[index].host == host && pcs[index].knownHosts == known && pcs[index].macs == cards { return }
         pcs[index].host = host
         pcs[index].knownHosts = known
+        pcs[index].macs = cards
         store.save(pcs)
     }
 
@@ -140,8 +142,9 @@ final class AppModel: ObservableObject {
         var pc = draft
         pc.name = info.name
         pc.knownHosts = Array(NSOrderedSet(array: [host] + info.addresses).array.compactMap { $0 as? String })
+        pc.macs = info.macs
         if let existing = pcs.firstIndex(where: { $0.fingerprint == fingerprint }) {
-            pc = Pc(id: pcs[existing].id, name: info.name, host: host, port: port, token: token, fingerprint: fingerprint, knownHosts: pc.knownHosts)
+            pc = Pc(id: pcs[existing].id, name: info.name, host: host, port: port, token: token, fingerprint: fingerprint, knownHosts: pc.knownHosts, macs: pc.macs)
             pcs[existing] = pc
         } else {
             pcs.append(pc)
@@ -188,6 +191,26 @@ final class AppModel: ObservableObject {
             }
         } catch {
             say(error.localizedDescription)
+        }
+    }
+
+    /// Wake-on-LAN: broadcasts the magic packet for the PC's network cards, then checks every 5 seconds (up to 3 minutes) so the
+    /// PC turns green when it is back. Works only on the PC's own network, and only if the PC is set up for it.
+    func wake(_ start: Pc) async {
+        let pc = current(start)
+        guard !pc.macs.isEmpty else {
+            say("This app doesn't know \(pc.name)'s hardware address yet. Open it once while the PC is on, with agent 1.17 or newer.")
+            return
+        }
+        await WakeOnLan.send(macs: pc.macs, networks: Discovery.localNetworks())
+        say("Wake signal sent to \(pc.name)…")
+        status[pc.id] = .checking
+        for attempt in 1...36 {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard pcs.contains(where: { $0.id == pc.id }) else { return }
+            await refresh(pc)
+            if case .online = status[pc.id] { say("\(pc.name) is awake"); return }
+            if attempt == 36 { say("\(pc.name) didn't wake up. Is Wake-on-LAN switched on in its BIOS and Windows, and is it on the same network?") }
         }
     }
 

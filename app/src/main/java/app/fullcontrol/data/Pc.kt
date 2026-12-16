@@ -10,5 +10,7 @@ data class Pc(
     val fingerprint: String,
     /** Every address this PC has been seen at (and its name), tried when [host] stops answering. */
     val knownHosts: List<String> = emptyList(),
+    /** The PC's network cards' hardware addresses, learned while it was online: what Wake-on-LAN needs. */
+    val macs: List<String> = emptyList(),
     /** A made-up PC for trying out the app: never contacts the network. */
 )

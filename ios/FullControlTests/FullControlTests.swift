@@ -183,3 +183,28 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertNil(found)
     }
 }
+
+final class WakeOnLanTests: XCTestCase {
+    func testParsesHardwareAddresses() {
+        XCTAssertEqual(WakeOnLan.parseMac("0a:1b:2c:3d:4e:5f"), [0x0A, 0x1B, 0x2C, 0x3D, 0x4E, 0x5F])
+        XCTAssertEqual(WakeOnLan.parseMac("0A-1B-2C-3D-4E-5F"), [0x0A, 0x1B, 0x2C, 0x3D, 0x4E, 0x5F])
+        XCTAssertNil(WakeOnLan.parseMac("0a:1b:2c"))
+        XCTAssertNil(WakeOnLan.parseMac("zz:1b:2c:3d:4e:5f"))
+        XCTAssertNil(WakeOnLan.parseMac(""))
+    }
+
+    func testTheMagicPacketIsSixFFsThenTheAddressSixteenTimes() {
+        let mac: [UInt8] = [1, 2, 3, 4, 5, 6]
+        let p = WakeOnLan.magicPacket(mac)
+        XCTAssertEqual(p.count, 102)
+        XCTAssertEqual(Array(p[0..<6]), [UInt8](repeating: 0xFF, count: 6))
+        for i in 0..<16 { XCTAssertEqual(Array(p[(6 + i * 6)..<(12 + i * 6)]), mac) }
+    }
+
+    func testBroadcastAddressesAndTargets() {
+        XCTAssertEqual(WakeOnLan.broadcast(of: .init(address: "192.168.1.20", prefix: 24)), "192.168.1.255")
+        XCTAssertEqual(WakeOnLan.broadcast(of: .init(address: "10.0.2.9", prefix: 23)), "10.0.3.255")
+        XCTAssertEqual(WakeOnLan.targets([.init(address: "192.168.1.20", prefix: 24)]), ["255.255.255.255", "192.168.1.255"])
+        XCTAssertEqual(WakeOnLan.targets([]), ["255.255.255.255"])
+    }
+}

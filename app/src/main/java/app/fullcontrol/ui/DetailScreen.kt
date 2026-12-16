@@ -53,6 +53,22 @@ fun DetailScreen(vm: MainViewModel, pcId: String) {
     var powerOpen by rememberSaveable { mutableStateOf(false) }
 
     Page(pc.name, back = "PCs", onBack = { vm.back() }) {
+        // ---- Wake up: only for a PC that can't be reached ----
+        if (!online && status != PcStatus.Checking) {
+            item { Spacer(Modifier.padding(top = 8.dp)) }
+            item {
+                Grouped {
+                    ListRow(
+                        "Wake up this PC",
+                        subtitle = if (pc.macs.isEmpty()) "Needs the PC to be seen online once with agent 1.17 or newer" else "Sends a Wake-on-LAN signal over your network",
+                        enabled = pc.macs.isNotEmpty(), onClick = { vm.wake(pc) },
+                        leading = { Squircle(Icons.Rounded.PowerSettingsNew, if (pc.macs.isEmpty()) Hue.gray else Hue.green) },
+                    )
+                }
+                FooterText("Works on the same network as the PC (not through Tailscale). The PC must be set up for it: in the FullControl window on the PC choose Prepare for Wake-on-LAN, and switch on Wake on LAN in its BIOS.")
+            }
+        }
+
         // ---- Screen, first: it is what this app is mostly for ----
         item { Spacer(Modifier.padding(top = 8.dp)) }
         item {

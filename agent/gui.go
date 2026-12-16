@@ -38,6 +38,8 @@ type uiBackend interface {
 	// StartUpdate downloads the release and starts its installer; the program then closes itself.
 	StartUpdate(latest string) error
 	OpenLog() error
+	// PrepareWake switches on what Windows needs to be woken by a Wake-on-LAN packet and says what it did.
+	PrepareWake() (report string, err error)
 }
 
 type uiFacts struct {
@@ -59,6 +61,7 @@ type uiUpdate struct {
 
 type uiState struct {
 	uiFacts
+	Note   string   `json:"note"`  // what the last action reported (not an error)
 	Busy   string   `json:"busy"`  // what is going on right now ("Setting up…"), empty if nothing
 	Error  string   `json:"error"` // why the last action failed
 	Update uiUpdate `json:"update"`
@@ -72,6 +75,7 @@ type uiServer struct {
 	mu       sync.Mutex
 	busy     string
 	lastErr  string
+	note     string
 	update   uiUpdate
 	lastSeen time.Time
 	host     string // the only Host header accepted, once known
@@ -95,7 +99,7 @@ func (s *uiServer) setHost(h string) { s.mu.Lock(); s.host = h; s.mu.Unlock() }
 func (s *uiServer) state() uiState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return uiState{uiFacts: s.backend.Facts(), Busy: s.busy, Error: s.lastErr, Update: s.update}
+	return uiState{uiFacts: s.backend.Facts(), Busy: s.busy, Error: s.lastErr, Note: s.note, Update: s.update}
 }
 
 // run does a long action in the background: the page sees Busy while it runs and Error if it fails.
@@ -191,6 +195,16 @@ func (s *uiServer) handler() http.Handler {
 			}
 			s.onExit()
 			return nil
+		})
+		writeJSON(w, map[string]bool{"started": started})
+	})
+	api("POST", "wake-setup", func(w http.ResponseWriter, r *http.Request) {
+		started := s.run("Preparing Wake-on-LAN…", func() error {
+			report, err := s.backend.PrepareWake()
+			s.mu.Lock()
+			s.note = report
+			s.mu.Unlock()
+			return err
 		})
 		writeJSON(w, map[string]bool{"started": started})
 	})

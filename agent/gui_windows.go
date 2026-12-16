@@ -102,6 +102,8 @@ func (winBackend) StartUpdate(latest string) error {
 	return startUpdate(ctx, latest, true)
 }
 
+func (winBackend) PrepareWake() (string, error) { return prepareWake() }
+
 func (winBackend) OpenLog() error {
 	path := filepath.Join(serviceConfigDir(), "agent.log")
 	if !fileExists(path) {

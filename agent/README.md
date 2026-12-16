@@ -88,7 +88,7 @@ All need the token. `/info` lists what this agent can do in `capabilities` (`pow
 uses to switch controls on or off.
 
 - `GET /ping` returns `{"ok":true}`
-- `GET /info` returns PC name, OS, architecture, agent version, uptime in seconds, `capabilities` and `addresses` (its IPv4 addresses now; the apps keep them, and if a PC stops answering at its saved address they try these, its name, and finally search the home network for the PC by its certificate fingerprint)
+- `GET /info` returns PC name, OS, architecture, agent version, uptime in seconds, `capabilities` and `macs` (the hardware addresses of its connected network cards, for Wake-on-LAN) and `addresses` (its IPv4 addresses now; the apps keep them, and if a PC stops answering at its saved address they try these, its name, and finally search the home network for the PC by its certificate fingerprint)
 - `POST /power/<lock|sleep|restart|shutdown>` answers `{"ok":true,"action":...}` straight away and acts 0.7 s later (so the
   reply gets out before the PC goes down). Lock uses `LockWorkStation`, sleep `SetSuspendState`, restart and shutdown
   `shutdown.exe /f /t 0` (`/f` closes apps that would otherwise block it).
@@ -130,3 +130,15 @@ tests against the built agent in `-dry-run` mode. Locally on Linux you can only 
 Verified on a Windows CI machine, not yet on a real desktop with a person at it: lock, sleep, restart and shutdown are not
 exercised by the tests (only their plumbing is), and CI has no display scaling or multiple monitors. Only the primary
 monitor is shown. QR pairing is not written yet.
+
+## Wake-on-LAN
+
+The phone and iPad apps can switch on a PC that is asleep or off: the agent reports its network cards' hardware (MAC) addresses in
+`/info` while it is running, the app keeps them, and when the PC is offline its screen shows **Wake up this PC**, which broadcasts a
+"magic packet" on the local network (UDP, ports 9 and 7). It only reaches PCs on the same network as the phone (not through Tailscale,
+which doesn't carry broadcasts). The PC has to be set up for it:
+
+- Windows: the FullControl window has **Prepare for Wake-on-LAN** (or run `fullcontrol-agent wake-setup` as administrator). It turns
+  Fast Startup off and switches on "Wake on Magic Packet" for each connected network card.
+- The PC's BIOS/UEFI must have "Wake on LAN" (or "Power on by PCI-E") switched on, which no program can do. A wired connection is
+  needed; Wi-Fi rarely wakes a PC.

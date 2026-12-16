@@ -30,6 +30,8 @@ struct AgentInfo: Equatable {
     var capabilities: Set<String>
     /// The PC's addresses as it sees them now (agent 1.15 and newer).
     var addresses: [String] = []
+    /// Hardware addresses of the PC's network cards, for Wake-on-LAN (agent 1.17 and newer).
+    var macs: [String] = []
 }
 
 func sha256Hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
@@ -197,7 +199,8 @@ final class AgentClient {
             agentVersion: json["agentVersion"] as? String ?? "",
             uptimeSeconds: (json["uptimeSeconds"] as? NSNumber)?.int64Value ?? -1,
             capabilities: Set((json["capabilities"] as? [String]) ?? []),
-            addresses: (json["addresses"] as? [String]) ?? []
+            addresses: (json["addresses"] as? [String]) ?? [],
+            macs: (json["macs"] as? [String]) ?? []
         )
     }
 
