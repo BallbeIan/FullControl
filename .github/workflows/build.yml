@@ -1,5 +1,8 @@
 name: Build
 
+permissions:
+  contents: read # nothing here needs to change the repository
+
 on:
   push:
     branches: [main]

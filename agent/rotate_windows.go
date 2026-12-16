@@ -41,7 +41,9 @@ func rotateToken() error {
 		return err
 	}
 	defer service.Close()
-	stopAndWait(service)
+	if !stopAndWait(service) {
+		return fmt.Errorf("the new token is saved, but the service did not stop in time, so the old token keeps working until it restarts: restart the %q service", serviceName)
+	}
 	if err := service.Start(); err != nil {
 		return fmt.Errorf("the new token is saved, but the service did not start again: %w", err)
 	}

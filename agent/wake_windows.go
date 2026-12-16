@@ -8,7 +8,7 @@ import (
 // wakeScript switches on what Windows needs to be woken by a "magic packet": it turns Fast Startup off (a PC that is shut
 // down with it on is really hibernating, and most network cards don't listen then), and for each real network card that is
 // connected it turns on "Wake on Magic Packet" and permission to wake the PC. One line per card: ON|name or OFF|name|why.
-const wakeScript = `
+const wakeScript = safeModules + `
 $ErrorActionPreference = 'Stop'
 try { Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -Value 0; 'FAST|off' } catch { 'FAST|failed' }
 $cards = Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' }

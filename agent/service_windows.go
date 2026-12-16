@@ -102,7 +102,7 @@ func startService(port int) (stop func(), err error) {
 		return nil, fmt.Errorf("cannot listen on port %d: %w", port, err)
 	}
 	go func() {
-		if err := srv.ServeTLS(limitListener(ln, maxConnections), "", ""); err != http.ErrServerClosed {
+		if err := srv.ServeTLS(limitListener(ln, maxConnections, maxPerPeer), "", ""); err != http.ErrServerClosed {
 			log.Printf("service: server stopped: %v", err)
 		}
 	}()

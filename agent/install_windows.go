@@ -119,33 +119,24 @@ func samePath(a, b string) bool {
 }
 
 // stopAndWait stops the service and waits (up to 20 seconds) until it has really stopped.
-func stopAndWait(s *mgr.Service) {
+func stopAndWait(s *mgr.Service) bool {
 	st, err := s.Query()
 	if err != nil || st.State == svc.Stopped {
-		return
+		return true
 	}
 	s.Control(svc.Stop)
 	for i := 0; i < 40; i++ {
 		if st, err = s.Query(); err != nil || st.State == svc.Stopped {
-			return
+			return true
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	return false
 }
 
 // killStrays ends leftover agent or helper processes (but never this one), so files can be replaced.
 func killStrays() {
 	output("taskkill", "/f", "/fi", fmt.Sprintf("PID ne %d", os.Getpid()), "/im", exeName)
-}
-
-// lockDown limits a folder to SYSTEM and administrators (by their well-known IDs, so it works in any language). Files
-// inside inherit this by themselves; touching them one by one (icacls /T) broke access to existing ones.
-func lockDown(dir string) error {
-	out, err := output("icacls", dir, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F")
-	if err != nil {
-		return fmt.Errorf("could not restrict %s: %s", dir, out)
-	}
-	return nil
 }
 
 // install copies the agent to Program Files, restricts its settings folder, opens the firewall for the phone's

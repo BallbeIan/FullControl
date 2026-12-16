@@ -42,7 +42,7 @@ func (osPower) Do(action string) error {
 // run starts a program without flashing a console window. /f closes apps that would otherwise block the shutdown,
 // which is what the phone app warns about ("anything unsaved will be lost").
 func run(name string, args ...string) error {
-	cmd := exec.Command(name, args...)
+	cmd := exec.Command(systemTool(name), args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	return cmd.Run()
 }

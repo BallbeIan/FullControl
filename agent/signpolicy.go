@@ -15,12 +15,13 @@ type signature struct{ status, subject string }
 // Releases that are not signed (all of them, until the project has a signing certificate) may update each other.
 func updatePolicy(installed, update signature) error {
 	switch installed.status {
-	case "Unknown", "":
-		return errors.New("could not check whether the installed program is code-signed, so the update was not installed")
 	case "Valid":
 		// carry on: the update has to match
-	default:
+	case "NotSigned":
 		return nil // not signed today: nothing to protect yet
+	default:
+		// Unknown, or a signature that is there but no longer good (expired, revoked, damaged): never a reason to take a weaker update.
+		return errors.New("could not confirm the installed program's code signature (" + installed.status + "), so the update was not installed")
 	}
 	if update.status != "Valid" {
 		return fmt.Errorf("this installation is code-signed but the update is not (%s), so it was not installed", update.status)

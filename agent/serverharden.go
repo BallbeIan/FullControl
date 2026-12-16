@@ -9,9 +9,13 @@ import (
 	"time"
 )
 
-// maxConnections is how many connections the agent serves at once. It is far more than a phone needs (a picture stream, its
-// acknowledgements and a few requests), and it stops a peer that has no token from using up the PC's sockets.
-const maxConnections = 128
+// maxConnections is how many connections the agent serves at once, and maxPerPeer how many of them one address may hold. A phone
+// needs a handful (a picture stream, its acknowledgements, a few requests). The per-address limit means one rogue device on the
+// network can use up only its own share and never locks the phone out; a connection over a limit is closed at once (not queued).
+const (
+	maxConnections = 256
+	maxPerPeer     = 24
+)
 
 // hardenServer limits what a peer that has not authenticated can do to the server. (A peer that connects and says nothing is already
 // dropped: net/http uses ReadHeaderTimeout as the TLS handshake timeout too.)
@@ -24,24 +28,45 @@ func hardenServer(srv *http.Server) {
 	srv.ErrorLog = log.New(io.Discard, "", 0)
 }
 
-// limitListener makes Accept wait while [max] connections are open.
-func limitListener(l net.Listener, max int) net.Listener {
-	return &limited{Listener: l, slots: make(chan struct{}, max)}
+// limitListener closes new connections beyond [total] open ones, or beyond [perPeer] from one address.
+func limitListener(l net.Listener, total, perPeer int) net.Listener {
+	return &limited{Listener: l, total: total, perPeer: perPeer, peers: map[string]int{}}
 }
 
 type limited struct {
 	net.Listener
-	slots chan struct{}
+	total, perPeer int
+
+	mu    sync.Mutex
+	open  int
+	peers map[string]int
 }
 
 func (l *limited) Accept() (net.Conn, error) {
-	l.slots <- struct{}{}
-	c, err := l.Listener.Accept()
-	if err != nil {
-		<-l.slots
-		return nil, err
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		peer, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+		l.mu.Lock()
+		if l.open >= l.total || l.peers[peer] >= l.perPeer {
+			l.mu.Unlock()
+			c.Close()
+			continue
+		}
+		l.open++
+		l.peers[peer]++
+		l.mu.Unlock()
+		return &limitedConn{Conn: c, release: func() {
+			l.mu.Lock()
+			l.open--
+			if l.peers[peer]--; l.peers[peer] <= 0 {
+				delete(l.peers, peer)
+			}
+			l.mu.Unlock()
+		}}, nil
 	}
-	return &limitedConn{Conn: c, release: func() { <-l.slots }}, nil
 }
 
 type limitedConn struct {

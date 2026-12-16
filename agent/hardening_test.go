@@ -26,7 +26,7 @@ func TestStreamsSurviveTheHardening(t *testing.T) {
 	cert, _, _ := loadOrCreateCert(t.TempDir())
 	srv.TLSConfig.Certificates = []tls.Certificate{cert}
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	go srv.Serve(tls.NewListener(limitListener(ln, 4), srv.TLSConfig))
+	go srv.Serve(tls.NewListener(limitListener(ln, 4, 4), srv.TLSConfig))
 	defer srv.Close()
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 	resp, err := client.Get("https://" + ln.Addr().String() + "/slow")
@@ -48,12 +48,22 @@ func TestStreamsSurviveTheHardening(t *testing.T) {
 	}
 }
 
-func TestLimitListenerWaitsForAFreeSlot(t *testing.T) {
+func TestOnePeerCannotUseUpAllTheConnections(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	l := limitListener(ln, 1)
+	l := limitListener(ln, 10, 2) // at most 2 from one address
 	defer l.Close()
+	accepted := make(chan net.Conn, 10)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
 	var dialed []net.Conn
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 5; i++ { // five connections from 127.0.0.1
 		c, err := net.Dial("tcp", ln.Addr().String())
 		if err != nil {
 			t.Fatal(err)
@@ -61,26 +71,34 @@ func TestLimitListenerWaitsForAFreeSlot(t *testing.T) {
 		dialed = append(dialed, c)
 		defer c.Close()
 	}
-	first, err := l.Accept()
+	time.Sleep(300 * time.Millisecond)
+	if got := len(accepted); got != 2 {
+		t.Fatalf("%d connections were accepted from one address, want 2", got)
+	}
+	// the rest were closed straight away, not left waiting
+	closed := 0
+	for _, c := range dialed {
+		c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		if _, err := c.Read(make([]byte, 1)); err != nil {
+			if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
+				closed++
+			}
+		}
+	}
+	if closed != 3 {
+		t.Errorf("%d of the 5 were closed, want 3", closed)
+	}
+	// a slot frees up when one is closed
+	(<-accepted).Close()
+	c, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := make(chan net.Conn, 1)
-	go func() { c, _ := l.Accept(); got <- c }()
+	defer c.Close()
 	select {
-	case <-got:
-		t.Fatal("the second connection was accepted although the limit is 1")
-	case <-time.After(200 * time.Millisecond):
-	}
-	first.Close()
-	select {
-	case c := <-got:
-		if c == nil {
-			t.Fatal("no connection")
-		}
-		c.Close()
+	case <-accepted:
 	case <-time.After(2 * time.Second):
-		t.Fatal("the second connection was not accepted after the first closed")
+		t.Fatal("no connection was accepted after one was closed")
 	}
 }
 

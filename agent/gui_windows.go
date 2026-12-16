@@ -111,7 +111,7 @@ func (winBackend) OpenLog() error {
 	if !fileExists(path) {
 		return errors.New("there is no log yet")
 	}
-	return exec.Command("explorer.exe", "/select,"+path).Start()
+	return exec.Command(windowsTool("explorer.exe"), "/select,"+path).Start()
 }
 
 // runGUI opens the app window and returns when it is closed (the process exit code).

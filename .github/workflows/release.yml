@@ -27,6 +27,9 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # the signing service reads the uploaded file through the Actions API
     env:
       TAG: ${{ github.ref_name }}
       # only whether a SignPath token exists, never the token itself: the token is given to the two signing steps and nothing else
@@ -165,6 +168,8 @@ jobs:
       APP: FullControl
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false # the build tools below must not find a write token on disk
 
       - name: Check the tag matches the app version
         run: |
@@ -278,6 +283,8 @@ jobs:
       APP: FullControl
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Build the unsigned app
         run: |
           version=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts 2>/dev/null || sed -nE 's/.*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts)

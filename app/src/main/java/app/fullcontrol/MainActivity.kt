@@ -44,14 +44,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Coming back after more than half a minute away: locked again.
-        if (leftAt != 0L && System.currentTimeMillis() - leftAt > 30_000) vm.locked = true
+        // Coming back after more than a minute away (the camera for scanning a code counts as away too): locked again.
+        // (the clock that cannot be set back: changing the date on the phone does not extend the time it stays open)
+        if (leftAt != 0L && android.os.SystemClock.elapsedRealtime() - leftAt > 60_000) vm.locked = true
         if (vm.lockApplies && vm.locked) askToUnlock()
     }
 
     override fun onStop() {
         super.onStop()
-        leftAt = System.currentTimeMillis()
+        leftAt = android.os.SystemClock.elapsedRealtime()
     }
 
     private fun askToUnlock() {
@@ -65,13 +66,14 @@ class MainActivity : ComponentActivity() {
 /** The whole app UI: whichever screen the view model says we're on, plus the toast. */
 @Composable
 fun AppRoot(vm: MainViewModel, onUnlock: () -> Unit = {}) {
-    // The PC's desktop, command output and the token field must not appear in screenshots, screen recordings or the recent-apps picture.
+    // Nothing of this app may appear in screenshots, screen recordings or the recent-apps picture: it shows the PC's desktop, command
+    // output, and the field where a token is typed.
     val window = (androidx.compose.ui.platform.LocalContext.current as? android.app.Activity)?.window
     val hidden = vm.lockApplies && vm.locked
-    val secure = hidden || vm.route.let { it is Route.Screen || it is Route.Commands || it is Route.Add }
-    androidx.compose.runtime.DisposableEffect(secure) {
-        if (secure) window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    // Always: even the list of PCs (names, addresses) stays out of screenshots, recordings and the recent-apps picture.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { }
     }
     Surface(color = MaterialTheme.colorScheme.background) {
         BackHandler(enabled = vm.stack.size > 1) { vm.back() }

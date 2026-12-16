@@ -123,7 +123,7 @@ func runAgent(args []string) {
 		// Started by hand with no terminal: show how to pair, since there is nowhere to print it.
 		go showPairing("FullControl agent "+version+" is running (until you close it or sign out; it was not installed).", token, fingerprint, *port)
 	}
-	fatal(srv.ServeTLS(limitListener(ln, maxConnections), "", ""))
+	fatal(srv.ServeTLS(limitListener(ln, maxConnections, maxPerPeer), "", ""))
 }
 
 // fatal logs the error, tells the user if there is no terminal to show it in, and exits.
@@ -207,7 +207,8 @@ func requireToken(token string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if subtle.ConstantTimeCompare([]byte(got), want) != 1 {
-			time.Sleep(300 * time.Millisecond) // slows down guessing
+			time.Sleep(300 * time.Millisecond)    // slows down guessing
+			w.Header().Set("Connection", "close") // a peer without the token does not get to keep its connection
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

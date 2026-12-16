@@ -14,15 +14,21 @@ import (
 
 // signatureOf asks Windows whether a file has a valid digital signature, and who signed it.
 func signatureOf(file string) signature {
-	script := "$s = Get-AuthenticodeSignature -LiteralPath '" + strings.ReplaceAll(file, "'", "''") + "'; $s.Status; $s.SignerCertificate.Subject"
+	script := safeModules + "$s = Get-AuthenticodeSignature -LiteralPath '" + strings.ReplaceAll(file, "'", "''") +
+		"'; 'STATUS:' + $s.Status; 'SUBJECT:' + $s.SignerCertificate.Subject"
 	out, err := output("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
 	if err != nil {
 		return signature{status: "Unknown"}
 	}
-	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(out), "\r", ""), "\n")
-	sig := signature{status: strings.TrimSpace(lines[0])}
-	if len(lines) > 1 {
-		sig.subject = strings.TrimSpace(lines[1])
+	sig := signature{status: "Unknown"}
+	// Only the marked lines count: PowerShell may print warnings or progress text around them.
+	for _, line := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
+		switch {
+		case strings.HasPrefix(line, "STATUS:"):
+			sig.status = strings.TrimSpace(strings.TrimPrefix(line, "STATUS:"))
+		case strings.HasPrefix(line, "SUBJECT:"):
+			sig.subject = strings.TrimSpace(strings.TrimPrefix(line, "SUBJECT:"))
+		}
 	}
 	return sig
 }

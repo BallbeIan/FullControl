@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -105,5 +106,72 @@ func TestSystemFoldersComeFromWindowsAndToolsFromSystem32(t *testing.T) {
 	}
 	if _, err := windows.GetSystemDirectory(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEnsureSecureDirKeepsAFolderAnAdministratorAccountOwns(t *testing.T) {
+	// an administrator who took ownership with takeown (without /A) is the owner: the folder, and the pairing in it, must stay
+	me, err := user.Current()
+	if err != nil || strings.HasSuffix(strings.ToLower(me.Username), `\system`) {
+		t.Skip("no ordinary account to test with")
+	}
+	dir := filepath.Join(t.TempDir(), "FullControl")
+	if err := ensureSecureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(dir, "token.txt")
+	os.WriteFile(keep, []byte("keep"), 0o600)
+	if out, err := output("icacls", dir, "/setowner", me.Username); err != nil {
+		t.Skipf("could not give the folder to %s: %v %s", me.Username, err, out)
+	}
+	if !trustedOwner(dir) {
+		t.Skipf("%s is not an administrator here", me.Username)
+	}
+	if err := ensureSecureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Error("a folder owned by an administrator account was wiped")
+	}
+}
+
+func TestEnsureSecureDirDropsAFileAnOrdinaryAccountOwns(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "FullControl")
+	if err := ensureSecureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	good, planted := filepath.Join(dir, "token.txt"), filepath.Join(dir, "cert.pem")
+	os.WriteFile(good, []byte("good"), 0o600)
+	os.WriteFile(planted, []byte("planted"), 0o600)
+	if out, err := output("icacls", planted, "/setowner", "NT AUTHORITY\\LOCAL SERVICE"); err != nil || trustedOwner(planted) {
+		t.Skipf("could not give a file to another owner here: %v %s", err, out)
+	}
+	if err := ensureSecureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(planted); err == nil {
+		t.Error("the file owned by an ordinary account was kept")
+	}
+	if _, err := os.Stat(good); err != nil {
+		t.Error("a good file was removed")
+	}
+}
+
+func TestEnsureSecureDirRemovesPermissionsSomeoneAddedLater(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "FullControl")
+	if err := ensureSecureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := output("icacls", dir, "/grant", "*S-1-5-32-545:(OI)(CI)R"); err != nil { // Users
+		t.Skipf("could not add a permission: %v %s", err, out)
+	}
+	if out, _ := output("icacls", dir); !strings.Contains(out, "Users") {
+		t.Skip("the extra permission did not show")
+	}
+	if err := ensureSecureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := output("icacls", dir); strings.Contains(out, "BUILTIN\\Users") {
+		t.Errorf("an extra permission survived:\n%s", out)
 	}
 }

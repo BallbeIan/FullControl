@@ -45,7 +45,9 @@ func (l *logFile) Write(p []byte) (int, error) {
 	if l.size+int64(len(p)) > l.max {
 		l.f.Close()
 		os.Remove(l.path + ".1")
-		os.Rename(l.path, l.path+".1")
+		if err := os.Rename(l.path, l.path+".1"); err != nil {
+			os.Truncate(l.path, 0) // could not keep the old part (a viewer has it open, say): start the file again instead
+		}
 		if err := l.open(); err != nil {
 			return 0, err
 		}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -20,7 +21,7 @@ func (osShell) Supported() bool { return true }
 func (osShell) Run(command string, timeout time.Duration) shellResult {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "cmd.exe")
+	cmd := exec.CommandContext(ctx, systemTool("cmd.exe"))
 	// chcp 65001 makes cmd print UTF-8 instead of the old OEM code page; /S keeps the outer quotes from being mangled.
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CmdLine: `cmd.exe /S /C "chcp 65001 >nul & ` + command + `"`}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -44,7 +45,14 @@ func jobForCommand(cmd *exec.Cmd) (terminate, release func()) {
 		windows.CloseHandle(job)
 		return nothing, nothing
 	}
-	windows.AssignProcessToJobObject(job, process)
+	assigned := windows.AssignProcessToJobObject(job, process) == nil
 	windows.CloseHandle(process)
-	return func() { windows.TerminateJobObject(job, 1) }, func() { windows.CloseHandle(job) }
+	pid := cmd.Process.Pid
+	return func() {
+		if assigned {
+			windows.TerminateJobObject(job, 1)
+		} else {
+			output("taskkill", "/T", "/F", "/PID", strconv.Itoa(pid)) // no job: end the whole tree by its first process instead
+		}
+	}, func() { windows.CloseHandle(job) }
 }
