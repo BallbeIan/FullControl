@@ -16,6 +16,8 @@ import app.fullcontrol.control.CommandResult
 import app.fullcontrol.control.AgentPcApi
 import app.fullcontrol.control.Feature
 import app.fullcontrol.control.InputEvent
+import app.fullcontrol.net.NetworkMonitor
+import app.fullcontrol.net.NetworkState
 import app.fullcontrol.control.PcApi
 import app.fullcontrol.control.PowerAction
 import app.fullcontrol.control.UnsupportedApi
@@ -85,6 +87,16 @@ sealed interface UpdateState {
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = PcStore(app)
     private val client = AgentClient()
+
+    /** What the phone is connected to (Wi-Fi, mobile data, a VPN, nothing). Updated as it changes. */
+    var network by androidx.compose.runtime.mutableStateOf(NetworkState(wifi = true)) // until the first report
+        private set
+    private val networkMonitor = NetworkMonitor(app) { network = it }.also { it.start() }
+
+    override fun onCleared() {
+        networkMonitor.stop()
+        super.onCleared()
+    }
 
     // ---- App lock: the phone's own screen lock (PIN, pattern, password or fingerprint) is asked before the app opens ----
 

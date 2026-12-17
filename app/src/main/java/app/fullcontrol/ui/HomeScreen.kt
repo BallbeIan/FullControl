@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.fullcontrol.data.Pc
+import app.fullcontrol.net.NetworkState
+import app.fullcontrol.net.PcPath
 
 @Composable
 fun HomeScreen(vm: MainViewModel) {
@@ -41,6 +43,17 @@ fun HomeScreen(vm: MainViewModel) {
             }
         },
     ) {
+        item {
+            val net = vm.network
+            val color = if (net.connected) Hue.green else Hue.red
+            Grouped(Modifier.padding(top = 12.dp)) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusDot(color, 8.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(net.headline(), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
         if (vm.pcs.isEmpty()) {
             item {
                 Grouped(Modifier.padding(top = 16.dp)) {
@@ -67,7 +80,7 @@ fun HomeScreen(vm: MainViewModel) {
                 Grouped {
                     vm.pcs.forEachIndexed { i, pc ->
                         if (i > 0) Hairline()
-                        PcRow(pc, vm.status[pc.id] ?: PcStatus.Checking) { vm.open(Route.Detail(pc.id)) }
+                        PcRow(pc, vm.status[pc.id] ?: PcStatus.Checking, vm.network) { vm.open(Route.Detail(pc.id)) }
                     }
                 }
             }
@@ -93,11 +106,12 @@ fun HomeScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun PcRow(pc: Pc, status: PcStatus, onClick: () -> Unit) {
+private fun PcRow(pc: Pc, status: PcStatus, net: NetworkState, onClick: () -> Unit) {
     val look = statusLook(status)
+    val (path, problem) = PcPath.describe(pc.host, net)
     ListRow(
         title = pc.name,
-        subtitle = "${pc.host}:${pc.port}",
+        subtitle = "${pc.host}:${pc.port} · $path" + if (problem) " ⚠" else "",
         onClick = onClick,
         leading = { Squircle(Icons.Rounded.Computer, Hue.accent) },
         trailing = {
