@@ -117,9 +117,9 @@ class AgentClient(private val timeoutMs: Int = 4000) {
     /** What came back from a command. [timedOut] and [truncated] say the output is incomplete. */
     data class RunReply(val output: String, val exitCode: Int, val timedOut: Boolean, val truncated: Boolean)
 
-    /** `POST /run`: runs a command on the PC with cmd.exe and returns what it printed. */
-    fun run(pc: Pc, command: String, timeoutSeconds: Int = 30): RunReply {
-        val body = JSONObject().put("command", command).put("timeoutSeconds", timeoutSeconds).toString()
+    /** `POST /run`: runs a command on the PC with cmd.exe (or PowerShell, [shell] = "powershell", agent 1.26 and newer) and returns what it printed. */
+    fun run(pc: Pc, command: String, timeoutSeconds: Int = 30, shell: String = "cmd"): RunReply {
+        val body = JSONObject().put("command", command).put("shell", shell).put("timeoutSeconds", timeoutSeconds).toString()
         // The PC may use the whole timeout, so wait a little longer than that for the answer.
         val reply = call(pc, "POST", "/run", body, readTimeoutMs = (timeoutSeconds + 5) * 1000)
         when (reply.code) {

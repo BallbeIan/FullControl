@@ -33,8 +33,25 @@ class PcPathTest {
         assertTrue(PcPath.describe("192.168.1.5", NetworkState(mobile = true, vpn = true)).second)
         assertEquals("No network" to true, PcPath.describe("192.168.1.5", none))
         assertFalse(none.connected)
-        assertEquals("Not connected to a network", none.headline())
-        assertEquals("Wi-Fi · no VPN", wifi.headline())
-        assertEquals("Mobile data · VPN on", NetworkState(mobile = true, vpn = true).headline())
+    }
+
+    @Test fun greenAtHomeOrOnTheVpnRedOtherwise() {
+        val wifi = NetworkState(wifi = true)
+        assertEquals(Reach("Not connected to a network", false), NetworkState().reach(false))
+        assertTrue(wifi.reach(true).good) // same network
+        assertTrue(NetworkState(wifi = true, vpn = true).reach(false).good) // another network, VPN on
+        assertTrue(NetworkState(mobile = true, vpn = true).reach(false).good)
+        assertFalse(wifi.reach(false).good) // another Wi-Fi, no VPN
+        assertFalse(NetworkState(mobile = true).reach(false).good)
+        assertTrue(NetworkState(vpn = true).reach(false).good)
+    }
+
+    @Test fun sameNetworkMeansTheSameSubnetAsASavedPc() {
+        val home = listOf("192.168.1.50" to 24)
+        assertEquals(true, PcPath.onSameNetwork(listOf("192.168.1.20", "desk"), home))
+        assertEquals(false, PcPath.onSameNetwork(listOf("192.168.1.20"), listOf("192.168.0.77" to 24))) // a café with the same kind of address
+        assertEquals(false, PcPath.onSameNetwork(listOf("192.168.1.20"), emptyList())) // mobile data: no local address
+        assertEquals(true, PcPath.onSameNetwork(listOf("100.64.0.5", "10.0.5.9"), listOf("10.0.4.2" to 22))) // /22 covers 10.0.4-7
+        assertEquals(null, PcPath.onSameNetwork(listOf("100.64.0.5", "desk"), home)) // nothing local saved to compare with
     }
 }

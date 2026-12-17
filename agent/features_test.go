@@ -68,7 +68,7 @@ func TestRunTimesOut(t *testing.T) {
 func TestRunRejectsBadRequests(t *testing.T) {
 	srv := newTestServer(fakePower{true, make(chan string, 1)})
 	defer srv.Close()
-	for _, body := range []string{``, `not json`, `{"command":"   "}`} {
+	for _, body := range []string{``, `not json`, `{"command":"   "}`, `{"command":"dir","shell":"bash"}`} {
 		if code, _ := post(t, srv, "/run", tok, body); code != 400 {
 			t.Fatalf("body %q: got %d, want 400", body, code)
 		}
@@ -79,7 +79,7 @@ func TestRunRejectsBadRequests(t *testing.T) {
 }
 
 func TestDryRunShellDoesNotRun(t *testing.T) {
-	res := dryRunShell{}.Run("format c:", 0)
+	res := dryRunShell{}.Run("format c:", "cmd", 0)
 	if !strings.Contains(res.Output, "not run") || res.ExitCode != 0 {
 		t.Fatalf("got %+v", res)
 	}

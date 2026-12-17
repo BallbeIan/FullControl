@@ -92,7 +92,7 @@ uses to switch controls on or off.
 - `POST /power/<lock|sleep|restart|shutdown>` answers `{"ok":true,"action":...}` straight away and acts 0.7 s later (so the
   reply gets out before the PC goes down). Lock uses `LockWorkStation`, sleep `SetSuspendState`, restart and shutdown
   `shutdown.exe /f /t 0` (`/f` closes apps that would otherwise block it).
-- `POST /run` with `{"command":"...","timeoutSeconds":30}` runs the command with `cmd.exe /C` in the user's home folder and
+- `POST /run` with `{"command":"...","shell":"powershell","timeoutSeconds":30}` runs the command with PowerShell (`"shell":"cmd"`, the default when left out, uses `cmd.exe /C`; agents 1.26 and newer list `powershell` in `capabilities`) in the user's home folder and
   returns `{"output","exitCode","timedOut","truncated"}`. Output (stdout and stderr together, UTF-8) is cut at 256 KB; the
   timeout is at most 300 s. A timed-out command's own child processes are not killed.
 - `GET /screen?width=1280&quality=60` returns one JPEG of the primary monitor, scaled down to `width` (never up), with the

@@ -63,7 +63,7 @@ sealed interface Route {
 }
 
 /** One run in the command window: what was typed and what came back (null while still running). */
-data class CommandEntry(val command: String, val result: CommandResult?)
+data class CommandEntry(val command: String, val result: CommandResult?, val powershell: Boolean = false)
 
 data class AddState(
     val stage: AddStage = AddStage.Address,
@@ -148,7 +148,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** What the phone is connected to (Wi-Fi, mobile data, a VPN, nothing). Updated as it changes. */
     var network by androidx.compose.runtime.mutableStateOf(NetworkState(wifi = true)) // until the first report
         private set
-    private val networkMonitor = NetworkMonitor(app) { network = it }.also { it.start() }
+
+    /** Goes up on every network change, even one that leaves [network] equal (from one Wi-Fi to another): the addresses differ. */
+    var networkTick by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    private val networkMonitor = NetworkMonitor(app) { network = it; networkTick++ }.also { it.start() }
 
     override fun onCleared() {
         networkMonitor.stop()
@@ -394,14 +398,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** What was run on each PC this session, oldest first. Not saved. */
     val history = mutableStateMapOf<String, List<CommandEntry>>()
 
+    /** Which shell commands run in: PowerShell unless the person chose Command Prompt (kept between sessions). */
+    var powershell by androidx.compose.runtime.mutableStateOf(settings.getBoolean("powershell", true))
+        private set
+
+    fun choosePowershell(on: Boolean) {
+        powershell = on
+        settings.edit().putBoolean("powershell", on).apply()
+    }
+
+    /** True if this PC's agent can run PowerShell (agent 1.26 and newer); older ones only have Command Prompt. */
+    fun canPowershell(pc: Pc) = (status[pc.id] as? PcStatus.Online)?.info?.capabilities?.contains(Feature.PowerShell.id) == true
+
     fun run(pc: Pc, command: String) {
         val text = command.trim()
         if (text.isEmpty()) return
+        val ps = powershell && canPowershell(pc)
         val before = history[pc.id].orEmpty()
-        history[pc.id] = before + CommandEntry(text, null)
+        history[pc.id] = before + CommandEntry(text, null, ps)
         viewModelScope.launch {
             val result = try {
-                api(pc).run(text)
+                api(pc).run(text, ps)
             } catch (e: AgentError) {
                 CommandResult(e.message ?: "Failed", 1)
             }

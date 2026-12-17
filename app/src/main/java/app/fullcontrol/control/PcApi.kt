@@ -36,7 +36,7 @@ sealed interface InputEvent {
 }
 
 /** The groups of things a PC can be asked to do. An agent lists the ones it supports in `/info`. */
-enum class Feature(val id: String) { Power("power"), Commands("commands"), Screen("screen") }
+enum class Feature(val id: String) { Power("power"), Commands("commands"), Screen("screen"), PowerShell("powershell") }
 
 /**
  * Everything the app can ask a PC to do. [AgentPcApi] talks to the PC's agent for what it reports it can do;
@@ -47,7 +47,7 @@ interface PcApi {
     fun supports(feature: Feature): Boolean
 
     suspend fun power(action: PowerAction)
-    suspend fun run(command: String): CommandResult
+    suspend fun run(command: String, powershell: Boolean = false): CommandResult
 
     /** One JPEG picture of the PC's screen, at most [width] pixels wide. */
     suspend fun screen(width: Int): ByteArray
@@ -74,9 +74,10 @@ class AgentPcApi(private val client: AgentClient, private val pc: Pc, private va
 
     private fun nope(): Nothing = throw AgentError.Other("This PC's agent can't do that yet.")
 
-    override suspend fun run(command: String): CommandResult {
+    override suspend fun run(command: String, powershell: Boolean): CommandResult {
         if (!supports(Feature.Commands)) nope()
-        val reply = withContext(Dispatchers.IO) { client.run(pc, command) }
+        if (powershell && !supports(Feature.PowerShell)) throw AgentError.Other("This PC's agent is too old for PowerShell. Update it, or choose Command Prompt.")
+        val reply = withContext(Dispatchers.IO) { client.run(pc, command, shell = if (powershell) "powershell" else "cmd") }
         val notes = buildString {
             if (reply.timedOut) append("\n[stopped: the command ran too long]")
             if (reply.truncated) append("\n[output cut off]")
@@ -160,7 +161,7 @@ object UnsupportedApi : PcApi {
     override fun supports(feature: Feature) = false
     private fun nope(): Nothing = throw AgentError.Other("This PC's agent can't do that yet.")
     override suspend fun power(action: PowerAction) = nope()
-    override suspend fun run(command: String) = nope()
+    override suspend fun run(command: String, powershell: Boolean) = nope()
     override suspend fun screen(width: Int) = nope()
     override fun screenStream(width: Int, onOpened: (app.fullcontrol.net.AgentClient.ScreenStream) -> Unit): Flow<ByteArray> = nope()
     override suspend fun linkTest() = nope()

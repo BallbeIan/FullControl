@@ -12,7 +12,7 @@ import (
 type blockingShell struct{ release chan struct{} }
 
 func (blockingShell) Supported() bool { return true }
-func (b blockingShell) Run(command string, timeout time.Duration) shellResult {
+func (b blockingShell) Run(command, shellName string, timeout time.Duration) shellResult {
 	<-b.release
 	return shellResult{Output: "done"}
 }

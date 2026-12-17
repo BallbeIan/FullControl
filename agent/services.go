@@ -18,7 +18,7 @@ type shellResult struct {
 
 type shell interface {
 	Supported() bool
-	Run(command string, timeout time.Duration) shellResult
+	Run(command, shellName string, timeout time.Duration) shellResult // shellName: "cmd" or "powershell"
 }
 
 type screenSource interface {
@@ -65,7 +65,7 @@ func (s services) capabilities() []string {
 		caps = append(caps, "power")
 	}
 	if s.sh.Supported() {
-		caps = append(caps, "commands")
+		caps = append(caps, "commands", "powershell") // "powershell": /run accepts {"shell":"powershell"} (agent 1.26 and newer)
 	}
 	if s.scr.Supported() && s.in.Supported() {
 		caps = append(caps, "screen")

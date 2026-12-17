@@ -8,7 +8,7 @@ import (
 
 func TestATimedOutCommandTakesItsChildrenWithIt(t *testing.T) {
 	// cmd.exe starts ping, which would run for 37 pings (about 36 s); the command is given 1 s
-	res := osShell{}.Run("ping -n 37 127.0.0.1 >nul", time.Second)
+	res := osShell{}.Run("ping -n 37 127.0.0.1 >nul", "cmd", time.Second)
 	if !res.TimedOut {
 		t.Fatalf("expected a timeout: %+v", res)
 	}

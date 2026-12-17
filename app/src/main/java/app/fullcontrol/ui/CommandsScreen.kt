@@ -4,6 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -51,6 +55,7 @@ fun CommandsScreen(vm: MainViewModel, pcId: String, initial: String) {
     var text by rememberSaveable { mutableStateOf("") }
     var naming by remember { mutableStateOf(false) }
     val entries = vm.history[pc.id].orEmpty()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val online = vm.status[pc.id] is PcStatus.Online
 
     // Opened from a shortcut: run it straight away, once.
@@ -78,6 +83,15 @@ fun CommandsScreen(vm: MainViewModel, pcId: String, initial: String) {
             }
         }
         item {
+            val can = vm.canPowershell(pc)
+            val ps = vm.powershell && can
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(ps, { vm.choosePowershell(true) }, { Text("PowerShell") }, enabled = can)
+                FilterChip(!ps, { vm.choosePowershell(false) }, { Text("Command Prompt") })
+            }
+            if (online && !can) FooterText("PowerShell needs the FullControl agent 1.26 or newer on this PC. Update it from the PC's window.")
+        }
+        item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 androidx.compose.material3.Button({ run() }, enabled = online && text.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Run") }
                 TextButton({ naming = true }, enabled = text.isNotBlank()) { Text("Save as shortcut") }
@@ -91,18 +105,29 @@ fun CommandsScreen(vm: MainViewModel, pcId: String, initial: String) {
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
                         .background(TerminalBackground, RoundedCornerShape(12.dp)).padding(12.dp),
                 ) {
-                    Text("> ${entry.command}", color = TerminalPrompt, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                    Text((if (entry.powershell) "PS> " else "> ") + entry.command, color = TerminalPrompt, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                     val result = entry.result
-                    Text(
-                        when {
-                            result == null -> "Running…"
-                            result.output.isEmpty() -> "(no output)"
-                            else -> result.output
-                        },
-                        color = if (result != null && result.exitCode != 0) TerminalError else TerminalText,
-                        fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 17.sp, softWrap = false,
-                        modifier = Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()),
-                    )
+                    // Long press selects (part of) the output; the Copy button takes all of it.
+                    SelectionContainer {
+                        Text(
+                            when {
+                                result == null -> "Running…"
+                                result.output.isEmpty() -> "(no output)"
+                                else -> result.output
+                            },
+                            color = if (result != null && result.exitCode != 0) TerminalError else TerminalText,
+                            fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 17.sp, softWrap = false,
+                            modifier = Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()),
+                        )
+                    }
+                    if (result != null && result.output.isNotEmpty()) {
+                        Row {
+                            TextButton({ clipboard.setText(AnnotatedString(result.output)); vm.say("Output copied") }) { Text("Copy output", fontSize = 13.sp) }
+                            TextButton({ clipboard.setText(AnnotatedString("> ${entry.command}\n${result.output}")); vm.say("Command and output copied") }) {
+                                Text("Copy with command", fontSize = 13.sp)
+                            }
+                        }
+                    }
                 }
             }
             item { TextButton({ vm.clearHistory(pc) }, Modifier.padding(horizontal = 8.dp)) { Text("Clear output") } }

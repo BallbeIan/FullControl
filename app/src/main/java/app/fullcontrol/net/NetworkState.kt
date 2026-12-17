@@ -12,14 +12,20 @@ data class NetworkState(val wifi: Boolean = false, val mobile: Boolean = false, 
     val connected get() = wifi || mobile || ethernet || vpn
     val local get() = wifi || ethernet // on a network where a PC's own address can be reached directly
 
-    /** One line for the top of the app. */
-    fun headline() = when {
-        !connected -> "Not connected to a network"
-        else -> listOfNotNull(
-            if (wifi) "Wi-Fi" else null, if (ethernet) "Ethernet" else null, if (mobile) "Mobile data" else null,
-        ).ifEmpty { listOf("Connected") }.joinToString(" + ") + if (vpn) " · VPN on" else " · no VPN"
+    /**
+     * How the phone can reach the PCs, for the top of the app: [atHome] is true when it is on the same network as the PCs.
+     * Good (green) when at home or when a VPN is on; bad (red) on another network without the VPN, or with no network at all.
+     */
+    fun reach(atHome: Boolean): Reach = when {
+        !connected -> Reach("Not connected to a network", false)
+        atHome && vpn -> Reach("On the same network as your PCs · VPN on", true)
+        atHome -> Reach("On the same network as your PCs", true)
+        vpn -> Reach("On another network · VPN on", true)
+        else -> Reach("On another network · VPN off", false)
     }
 }
+
+data class Reach(val text: String, val good: Boolean)
 
 /** How a PC's saved address is reached from the phone. */
 enum class PathKind { Local, Vpn, Other }
@@ -53,6 +59,28 @@ object PcPath {
         val v4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
         if (!v4.matches(h) && !(h.contains(':') && h.all { it.isDigit() || it in 'a'..'f' || it == ':' || it == '.' })) return null
         return try { InetAddress.getByName(h).address } catch (e: Exception) { null }
+    }
+
+    /**
+     * Whether the phone is on the same network as the PCs: one of its own home-network addresses is in the same subnet as one of the
+     * saved addresses of a PC (or the relay). [phone] is a list of (address, prefix length). Null when no saved address is a plain
+     * IPv4 one, so there is nothing to compare with.
+     */
+    fun onSameNetwork(savedHosts: List<String>, phone: List<Pair<String, Int>>): Boolean? {
+        val saved = savedHosts.mapNotNull(::ipv4).filter { kind(it.second) == PathKind.Local }
+        if (saved.isEmpty()) return null
+        return phone.any { (addr, prefix) ->
+            val mine = ipv4(addr) ?: return@any false
+            val shift = 32 - prefix.coerceIn(1, 32)
+            saved.any { (v, _) -> (v xor mine.first) ushr shift == 0 }
+        }
+    }
+
+    private fun ipv4(host: String): Pair<Int, String>? {
+        val m = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").find(host.trim()) ?: return null
+        val parts = m.groupValues.drop(1).map { it.toInt() }
+        if (parts.any { it > 255 }) return null
+        return parts.fold(0) { acc, p -> (acc shl 8) or p } to host.trim()
     }
 
     /** What to tell the person about the way this PC is reached: the text, and whether it is a problem. */

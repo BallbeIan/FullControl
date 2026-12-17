@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.fullcontrol.data.Pc
+import androidx.compose.runtime.remember
+import app.fullcontrol.net.Discovery
 import app.fullcontrol.net.NetworkState
 import app.fullcontrol.net.PcPath
 
@@ -45,12 +47,17 @@ fun HomeScreen(vm: MainViewModel) {
     ) {
         item {
             val net = vm.network
-            val color = if (net.connected) Hue.green else Hue.red
+            val reach = remember(net, vm.networkTick, vm.pcs, vm.relay) {
+                val saved = vm.pcs.flatMap { listOf(it.host) + it.knownHosts } + (vm.relay?.let { listOf(it.host) + it.knownHosts } ?: emptyList())
+                // With nothing saved to compare with, being on Wi-Fi or Ethernet counts as being at home.
+                val atHome = PcPath.onSameNetwork(saved, Discovery.localNetworks().map { it.address to it.prefix }) ?: net.local
+                net.reach(atHome)
+            }
             Grouped(Modifier.padding(top = 12.dp)) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StatusDot(color, 8.dp)
+                    StatusDot(if (reach.good) Hue.green else Hue.red, 8.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text(net.headline(), style = MaterialTheme.typography.bodyMedium)
+                    Text(reach.text, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

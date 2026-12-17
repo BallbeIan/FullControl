@@ -84,6 +84,7 @@ func runCmd(ctx context.Context, cmd *exec.Cmd) shellResult {
 
 type runRequest struct {
 	Command        string `json:"command"`
+	Shell          string `json:"shell"` // "cmd" (also when left out, as older apps do) or "powershell"
 	TimeoutSeconds int    `json:"timeoutSeconds"`
 }
 
@@ -102,6 +103,14 @@ func runHandler(sh shell) http.Handler {
 		var req runRequest
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil || strings.TrimSpace(req.Command) == "" {
 			http.Error(w, "send JSON like {\"command\": \"hostname\"}", http.StatusBadRequest)
+			return
+		}
+		switch req.Shell {
+		case "":
+			req.Shell = "cmd"
+		case "cmd", "powershell":
+		default:
+			http.Error(w, "shell must be cmd or powershell", http.StatusBadRequest)
 			return
 		}
 		timeout := defaultTimeout
@@ -123,8 +132,8 @@ func runHandler(sh shell) http.Handler {
 		if r := []rune(first); len(r) > 40 {
 			first = string(r[:40]) + "…"
 		}
-		log.Printf("run: %q (%d characters)", first, len([]rune(req.Command)))
-		writeJSON(w, sh.Run(req.Command, timeout))
+		log.Printf("run (%s): %q (%d characters)", req.Shell, first, len([]rune(req.Command)))
+		writeJSON(w, sh.Run(req.Command, req.Shell, timeout))
 	})
 }
 
@@ -132,6 +141,6 @@ func runHandler(sh shell) http.Handler {
 type dryRunShell struct{}
 
 func (dryRunShell) Supported() bool { return true }
-func (dryRunShell) Run(command string, _ time.Duration) shellResult {
-	return shellResult{Output: "[dry run] not run: " + command}
+func (dryRunShell) Run(command, shellName string, _ time.Duration) shellResult {
+	return shellResult{Output: "[dry run] not run (" + shellName + "): " + command}
 }
