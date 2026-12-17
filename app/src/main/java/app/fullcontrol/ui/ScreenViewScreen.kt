@@ -16,6 +16,12 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.PaddingValues
@@ -103,30 +109,64 @@ fun ScreenViewScreen(vm: MainViewModel, pcId: String) {
     // Tapping the screen moves the PC's text cursor somewhere else, so what was typed so far no longer matches the box.
     var taps by remember { mutableIntStateOf(0) }
     var showStats by rememberSaveable { mutableStateOf(false) }
+    // Full screen: just the picture (and the system bars hidden), for when nothing has to be typed. Back leaves it.
+    var full by rememberSaveable { mutableStateOf(false) }
+    val view = LocalView.current
+    DisposableEffect(full) {
+        val window = (view.context as? android.app.Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (full) {
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+    BackHandler(enabled = full) { full = false }
+    // The hint that Back leaves full screen is shown for a moment and then goes, so it never covers part of the PC's screen.
+    var hint by remember { mutableStateOf(false) }
+    LaunchedEffect(full) {
+        hint = full
+        if (full) {
+            delay(2500)
+            hint = false
+        }
+    }
 
     // The picture takes all the room that is left, so the typing box and the keys always stay visible above the keyboard.
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            BackButton(pc.name) { vm.back() }
-            Spacer(Modifier.weight(1f))
-            androidx.compose.material3.TextButton({ showStats = !showStats }) {
-                Text(if (showStats) "Hide speed" else "Speed", fontSize = 13.sp)
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Column(Modifier.fillMaxSize().then(if (full) Modifier else Modifier.statusBarsPadding().navigationBarsPadding().imePadding())) {
+            if (!full) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    BackButton(pc.name) { vm.back() }
+                    Spacer(Modifier.weight(1f))
+                    androidx.compose.material3.TextButton({ full = true }) { Text("Full screen", fontSize = 13.sp) }
+                    androidx.compose.material3.TextButton({ showStats = !showStats }) {
+                        Text(if (showStats) "Hide speed" else "Speed", fontSize = 13.sp)
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                LiveScreen(vm, pc, showStats = showStats && !full, fullScreen = full, onTapped = { taps++ })
+            }
+            if (!full) {
+                KeyBar(
+                    resetTyping = taps,
+                    onKey = { key, modifiers -> vm.sendInput(pc, InputEvent.Key(key, modifiers)) },
+                    onText = { text -> vm.sendInput(pc, InputEvent.Text(text)) },
+                )
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            LiveScreen(vm, pc, showStats = showStats, onTapped = { taps++ })
+        if (hint) {
+            Surface(Modifier.align(Alignment.TopCenter).padding(top = 24.dp), shape = CircleShape, color = Color(0xCC303033)) {
+                Text("Press Back to leave full screen", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, fontSize = 13.sp)
+            }
         }
-        KeyBar(
-            resetTyping = taps,
-            onKey = { key, modifiers -> vm.sendInput(pc, InputEvent.Key(key, modifiers)) },
-            onText = { text -> vm.sendInput(pc, InputEvent.Text(text)) },
-        )
     }
 }
 
 /** Shows the PC's screen live while the app is in front, and reconnects by itself if the connection drops. */
 @Composable
-private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: () -> Unit) {
+private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, fullScreen: Boolean = false, onTapped: () -> Unit) {
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     val speed = remember { SpeedState() }
@@ -258,8 +298,8 @@ private fun LiveScreen(vm: MainViewModel, pc: Pc, showStats: Boolean, onTapped: 
     Box {
         // Drawn by hand: partial updates change the one bitmap in place, and reading `version` here makes this redraw when they do.
         Box(
-            modifier = Modifier.padding(horizontal = 8.dp).aspectRatio(picture.width.toFloat() / picture.height)
-                .clip(RoundedCornerShape(8.dp))
+            modifier = Modifier.padding(horizontal = if (fullScreen) 0.dp else 8.dp).aspectRatio(picture.width.toFloat() / picture.height)
+                .clip(RoundedCornerShape(if (fullScreen) 0.dp else 8.dp))
                 .semantics { contentDescription = "The PC's screen" }
                 .drawWithContent {
                     if (version < 0) return@drawWithContent // only reads the state, so that a change redraws
