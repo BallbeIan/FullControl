@@ -4,6 +4,9 @@
 #
 #   curl -fsSL https://github.com/BallbeIan/FullControl/releases/latest/download/install-relay.sh | sh
 #
+# In a Proxmox container: it needs its own address on the home network (bridged, e.g. vmbr0, not a private NAT bridge) and systemd
+# (Debian or Ubuntu template, not Alpine).
+#
 # The machine must be on the same home network as the PCs you want to wake, and reachable from your phone (for example with
 # Tailscale installed on it). The relay listens on port 9443 and does nothing but send Wake-on-LAN packets.
 set -eu
@@ -58,7 +61,16 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now fullcontrol-relay
 sleep 1
-systemctl is-active --quiet fullcontrol-relay || { echo "The service did not start: journalctl -u fullcontrol-relay" >&2; exit 1; }
+if ! systemctl is-active --quiet fullcontrol-relay; then
+  # Some containers (unprivileged LXC without "nesting") refuse systemd's sandbox settings. Try again without them: the relay still
+  # only listens on one port and sends UDP packets.
+  echo "The service did not start with the sandbox settings; trying without them ..."
+  sed -i '/^NoNewPrivileges=/d;/^ProtectSystem=/d;/^ProtectHome=/d;/^PrivateTmp=/d;/^ReadWritePaths=/d;/^ProtectKernel/d;/^ProtectControlGroups=/d;/^RestrictAddressFamilies=/d' /etc/systemd/system/fullcontrol-relay.service
+  systemctl daemon-reload
+  systemctl restart fullcontrol-relay
+  sleep 1
+  systemctl is-active --quiet fullcontrol-relay || { echo "The service did not start: journalctl -u fullcontrol-relay" >&2; exit 1; }
+fi
 
 echo
 /usr/local/bin/fullcontrol-relay pair
