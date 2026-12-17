@@ -124,7 +124,9 @@ class NetworkMonitor(context: Context, private val onChange: (NetworkState) -> U
 
     fun start() {
         try {
-            cm.registerNetworkCallback(NetworkRequest.Builder().build(), callback)
+            // A request leaves VPN networks out unless it says otherwise (it has NOT_VPN by default): without this Tailscale is never seen.
+            val request = NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+            cm.registerNetworkCallback(request, callback)
         } catch (e: Exception) {
             // no permission or no service: the state just stays "connected unknown" below
         }
