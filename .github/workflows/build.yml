@@ -23,6 +23,22 @@ jobs:
         run: ./gradlew lint assembleDebug assembleRelease --no-daemon
       # Deliberately no artifact upload: the app is not distributed yet.
 
+  # The wake relay (relay/): a small Linux program, tested here on Linux.
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: relay/go.mod
+      - name: Vet and test
+        working-directory: relay
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: Install script is valid
+        run: sh -n relay/install.sh
+
   # The iPad/iPhone app (ios/). Needs a Mac: builds it and runs its unit tests in an iPad simulator.
   ios:
     runs-on: macos-15-intel

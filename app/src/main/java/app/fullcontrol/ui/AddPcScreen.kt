@@ -97,7 +97,7 @@ fun AddPcScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun Error(message: String?) {
+fun Error(message: String?) {
     if (message != null) {
         Text(
             message, Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp),

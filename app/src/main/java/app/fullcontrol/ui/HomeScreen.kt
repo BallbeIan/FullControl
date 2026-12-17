@@ -97,6 +97,13 @@ fun HomeScreen(vm: MainViewModel) {
                     )
                     Hairline(16.dp)
                 }
+                ListRow(
+                    "Wake relay",
+                    subtitle = vm.relay?.let { "${it.host}" } ?: "Wake PCs from away, through a machine at home",
+                    onClick = { vm.open(Route.Relay) },
+                    trailing = { Chevron() },
+                )
+                Hairline(16.dp)
                 UpdateRow(vm)
             }
         }

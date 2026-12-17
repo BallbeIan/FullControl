@@ -68,6 +68,22 @@ unsigned. Signed releases are built only by the GitHub Actions workflow in this 
   release build uses the debug key), then `./gradlew assembleRelease`. Needs JDK 17 and the Android SDK.
 - **Windows agent and installer:** see [agent/README.md](agent/README.md). Needs Go (and Inno Setup for the installer).
 
+## Wake relay (waking a PC from away)
+
+A sleeping PC can only be woken by a Wake-on-LAN packet sent on its own network, so the phone cannot do it over Tailscale. The
+**wake relay** is a tiny program (Linux, amd64 or arm64) for a machine at home that is always on, such as a Proxmox host, a Raspberry Pi or a
+Debian/Ubuntu container. The phone asks it over the VPN, with a secret token, and it sends the packet on the home network. It can do
+nothing but send wake packets.
+
+1. The relay machine must be on the same network as your PCs and reachable from the phone (install Tailscale on it).
+2. As root on it: `curl -fsSL https://github.com/BallbeIan/FullControl/releases/latest/download/install-relay.sh | sh`
+   (it checks the download's SHA-256, installs a systemd service `fullcontrol-relay` on port 9443 and shows a QR code).
+   If the machine is a Proxmox host, run it on the host itself or in a container whose network is bridged to the same network as the PCs.
+3. In the app: **This app > Wake relay > Scan the relay's QR code**. From then on **Wake up this PC** also asks the relay.
+4. The PC itself still needs Wake-on-LAN switched on (the Windows window has "Prepare for Wake-on-LAN").
+
+`fullcontrol-relay pair` shows the code again, `fullcontrol-relay new-token` replaces the token (then scan again). Source in `relay/`.
+
 ## Security
 
 The phone app asks for the phone's own screen lock (PIN, pattern, password or fingerprint) before it opens, keeps the PC tokens

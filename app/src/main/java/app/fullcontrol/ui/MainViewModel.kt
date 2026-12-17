@@ -23,6 +23,7 @@ import app.fullcontrol.control.PowerAction
 import app.fullcontrol.control.UnsupportedApi
 import app.fullcontrol.data.Pc
 import app.fullcontrol.data.PairingLink
+import app.fullcontrol.data.RelayStore
 import app.fullcontrol.data.PcStore
 import app.fullcontrol.data.Shortcut
 import app.fullcontrol.data.ShortcutStore
@@ -58,6 +59,7 @@ sealed interface Route {
     data class Detail(val pcId: String) : Route
     data class Commands(val pcId: String, val initial: String = "") : Route
     data class Screen(val pcId: String) : Route
+    data object Relay : Route
 }
 
 /** One run in the command window: what was typed and what came back (null while still running). */
@@ -87,6 +89,61 @@ sealed interface UpdateState {
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = PcStore(app)
     private val client = AgentClient()
+
+    // ---- The wake relay: wakes PCs from away (over a VPN), where the phone's own wake packet cannot reach ----
+
+    private val relayStore = RelayStore(app)
+    var relay by androidx.compose.runtime.mutableStateOf<Pc?>(relayStore.load())
+        private set
+    var relayBusy by androidx.compose.runtime.mutableStateOf(false)
+        private set
+    var relayError by androidx.compose.runtime.mutableStateOf<String?>(null)
+        private set
+
+    /** Adds the relay from its QR code (`FW1/...`): the first address that answers with the pinned certificate and token is used. */
+    fun pairRelay(text: String) {
+        val link = PairingLink.parse(text, "FW1") ?: run {
+            relayError = "That is not a wake relay's code. On the relay machine run: fullcontrol-relay pair"
+            return
+        }
+        relayBusy = true
+        relayError = null
+        viewModelScope.launch {
+            var failure: Throwable? = null
+            for (host in link.hosts) {
+                val candidate = Pc("relay", "Wake relay", host, link.port, link.token, link.fingerprint, knownHosts = link.hosts)
+                val result = withContext(Dispatchers.IO) { runCatching { client.relayInfo(candidate) } }
+                if (result.isSuccess) {
+                    relay = candidate
+                    relayStore.save(candidate)
+                    relayBusy = false
+                    say("Wake relay added")
+                    return@launch
+                }
+                failure = result.exceptionOrNull()
+                if (failure is AgentError.Unauthorized) break
+            }
+            relayBusy = false
+            relayError = when (failure) {
+                is AgentError.Unauthorized -> "The relay did not accept the code. Was a new token made? Run pair on the relay again."
+                else -> "Could not reach the relay at ${link.hosts.joinToString(" or ")}. Is this phone on the home network or the VPN (Tailscale)?"
+            }
+        }
+    }
+
+    fun removeRelay() {
+        relay = null
+        relayStore.save(null)
+        say("Wake relay removed")
+    }
+
+    fun testRelay() {
+        val r = relay ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { client.relayInfo(r) } }
+            say(if (result.isSuccess) "The relay answers" else (result.exceptionOrNull()?.message ?: "The relay did not answer"))
+        }
+    }
 
     /** What the phone is connected to (Wi-Fi, mobile data, a VPN, nothing). Updated as it changes. */
     var network by androidx.compose.runtime.mutableStateOf(NetworkState(wifi = true)) // until the first report
@@ -433,7 +490,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (macs.isEmpty()) return say("This app doesn't know ${pc.name}'s hardware address yet. Open it once while the PC is on, with agent 1.17 or newer.")
         viewModelScope.launch {
             withContext(Dispatchers.IO) { WakeOnLan.send(macs, Discovery.localNetworks()) }
-            say("Wake signal sent to ${pc.name}…")
+            // Away from home the phone's own packet goes nowhere: the relay at home sends it on the home network.
+            val r = relay
+            if (r != null) {
+                val asked = withContext(Dispatchers.IO) { runCatching { client.relayWake(r, macs) } }
+                if (asked.isFailure) say("The relay could not be reached: ${asked.exceptionOrNull()?.message ?: "no answer"}")
+                else say("Wake signal sent to ${pc.name} (also through the relay)…")
+            } else if (!network.local) {
+                say("Wake signal sent, but this phone is not on the home network, so it will only arrive if the PC is on this network. Set up a wake relay to wake it from away.")
+            } else say("Wake signal sent to ${pc.name}…")
             status[pc.id] = PcStatus.Checking
             for (attempt in 1..36) {
                 delay(5_000)

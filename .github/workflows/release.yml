@@ -235,6 +235,21 @@ jobs:
             exit 1
           fi
 
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: relay/go.mod
+
+      - name: Build the wake relay (Linux)
+        run: |
+          mkdir -p dist
+          (cd relay && go test ./...)
+          for arch in amd64 arm64; do
+            (cd relay && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "../dist/$APP-relay-linux-$arch" .)
+            (cd dist && sha256sum "$APP-relay-linux-$arch" > "$APP-relay-linux-$arch.sha256")
+          done
+          cp relay/install.sh dist/install-relay.sh
+          ls -l dist
+
       - name: Name the APK and write its checksum
         run: |
           cp app/build/outputs/apk/release/app-release.apk "dist/$APP-$VERSION.apk"
@@ -267,7 +282,9 @@ jobs:
           gh release create "$TAG" $flags --verify-tag --title "$APP $VERSION" \
             --notes-file notes.md --generate-notes \
             "dist/$APP-$VERSION.apk" "dist/$APP-$VERSION.apk.sha256" \
-            "dist/$APP-agent-Setup-$VERSION.exe" "dist/$APP-agent-Setup-$VERSION.exe.sha256"
+            "dist/$APP-agent-Setup-$VERSION.exe" "dist/$APP-agent-Setup-$VERSION.exe.sha256" \
+            dist/$APP-relay-linux-amd64 dist/$APP-relay-linux-amd64.sha256 \
+            dist/$APP-relay-linux-arm64 dist/$APP-relay-linux-arm64.sha256 dist/install-relay.sh
 
   # The iPad/iPhone app, added to the release once it exists. A separate job so that a problem here never holds back the
   # Android and Windows files. Not signed (no Apple Developer account): install it with a sideloading tool such as AltStore

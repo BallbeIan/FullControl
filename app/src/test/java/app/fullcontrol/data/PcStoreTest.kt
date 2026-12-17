@@ -53,3 +53,19 @@ class PcStoreTest {
         assertTrue(storedToken() == token || storedToken().startsWith("v1:"))
     }
 }
+
+class RelayLinkTest {
+    private val token = "a".repeat(64)
+    private val fp = "b".repeat(64)
+
+    @org.junit.Test
+    fun aRelayCodeIsOnlyAcceptedAsARelayCode() {
+        val code = "FW1/${token.uppercase()}/${fp.uppercase()}/9443/100.64.0.5/PVE"
+        val link = PairingLink.parse(code, "FW1")!!
+        assertEquals(listOf("100.64.0.5", "pve"), link.hosts)
+        assertEquals(9443, link.port)
+        assertEquals(token, link.token)
+        org.junit.Assert.assertNull(PairingLink.parse(code)) // a PC's scanner refuses it
+        org.junit.Assert.assertNull(PairingLink.parse(code.replace("FW1", "FC1"), "FW1")) // and the relay's refuses a PC's
+    }
+}

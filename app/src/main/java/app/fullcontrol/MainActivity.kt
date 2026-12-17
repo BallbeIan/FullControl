@@ -21,6 +21,7 @@ import app.fullcontrol.ui.CommandsScreen
 import app.fullcontrol.ui.DetailScreen
 import app.fullcontrol.ui.FullControlTheme
 import app.fullcontrol.ui.HomeScreen
+import app.fullcontrol.ui.RelayScreen
 import app.fullcontrol.ui.MainViewModel
 import app.fullcontrol.ui.Route
 import app.fullcontrol.ui.ScreenViewScreen
@@ -91,6 +92,7 @@ fun AppRoot(vm: MainViewModel, onUnlock: () -> Unit = {}) {
             when (val route = vm.route) {
                 Route.Home -> HomeScreen(vm)
                 Route.Add -> AddPcScreen(vm)
+                Route.Relay -> RelayScreen(vm)
                 is Route.Detail -> DetailScreen(vm, route.pcId)
                 is Route.Commands -> CommandsScreen(vm, route.pcId, route.initial)
                 is Route.Screen -> ScreenViewScreen(vm, route.pcId)

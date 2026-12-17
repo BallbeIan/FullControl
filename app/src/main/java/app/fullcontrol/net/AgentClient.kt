@@ -2,6 +2,7 @@ package app.fullcontrol.net
 
 import android.annotation.SuppressLint
 import app.fullcontrol.data.Pc
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -310,6 +311,24 @@ class AgentClient(private val timeoutMs: Int = 4000) {
             404 -> throw AgentError.Other("This PC's agent doesn't know that. Update the agent on the PC.")
             501 -> throw AgentError.Other("This PC can't be controlled from here.")
             else -> throw AgentError.Other("The PC answered with error ${reply.code}")
+        }
+    }
+
+    /** `GET /info` on a wake relay: confirms it answers with the right certificate and token, and really is a relay. */
+    fun relayInfo(relay: Pc) {
+        val reply = call(relay, "GET", "/info")
+        if (reply.code != 200 || !runCatching { JSONObject(reply.text).optBoolean("relay") }.getOrDefault(false)) {
+            throw AgentError.Other("That is not a FullControl wake relay.")
+        }
+    }
+
+    /** `POST /wake` on a wake relay: it broadcasts the wake packet for each hardware address on the home network. */
+    fun relayWake(relay: Pc, macs: List<String>) {
+        val reply = call(relay, "POST", "/wake", JSONObject().put("macs", JSONArray(macs)).toString(), readTimeoutMs = 10_000)
+        when (reply.code) {
+            200 -> Unit
+            429 -> throw AgentError.Other("The relay says too many wake requests, try again in a minute.")
+            else -> throw AgentError.Other(reply.text.trim().ifEmpty { "The relay answered with error ${reply.code}" })
         }
     }
 
