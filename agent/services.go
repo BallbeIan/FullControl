@@ -48,14 +48,15 @@ type inputSink interface {
 }
 
 type services struct {
-	pw  power
-	sh  shell
-	scr screenSource
-	in  inputSink
+	pw   power
+	sh   shell
+	scr  screenSource
+	in   inputSink
+	clip clipboardSource // nil where there is no clipboard (tests)
 
 	// In service mode, screen and input are answered by the desktop helper, so these routes replace the built-in
 	// handlers (nil means use the built-in ones).
-	screenRoute, inputRoute http.Handler
+	screenRoute, inputRoute, clipRoute http.Handler
 }
 
 // capabilities is what /info tells the phone this agent can do. "screen" covers seeing the screen and driving it.
@@ -69,6 +70,9 @@ func (s services) capabilities() []string {
 	}
 	if s.scr.Supported() && s.in.Supported() {
 		caps = append(caps, "screen")
+	}
+	if s.clip != nil && s.clip.Supported() || s.clipRoute != nil {
+		caps = append(caps, "clipboard") // GET/POST /clipboard (agent 1.28 and newer)
 	}
 	return caps
 }

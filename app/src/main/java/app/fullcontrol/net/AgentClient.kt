@@ -142,6 +142,37 @@ class AgentClient(private val timeoutMs: Int = 4000) {
         }
     }
 
+    /** What the PC's clipboard holds (text only). [truncated] means it was longer than 1 MB and was cut. */
+    data class ClipboardReply(val text: String, val truncated: Boolean)
+
+    /** `GET /clipboard`: the text on the PC's clipboard (agent 1.28 and newer). Empty if it holds no text. */
+    fun getClipboard(pc: Pc): ClipboardReply {
+        val reply = call(pc, "GET", "/clipboard", readTimeoutMs = 10_000)
+        clipboardErrors(reply)
+        try {
+            val json = JSONObject(reply.text)
+            return ClipboardReply(json.optString("text"), json.optBoolean("truncated"))
+        } catch (e: org.json.JSONException) {
+            throw AgentError.Other("The PC sent an unexpected reply")
+        }
+    }
+
+    /** `POST /clipboard`: puts [text] on the PC's clipboard (agent 1.28 and newer). */
+    fun setClipboard(pc: Pc, text: String) {
+        clipboardErrors(call(pc, "POST", "/clipboard", JSONObject().put("text", text).toString(), readTimeoutMs = 10_000))
+    }
+
+    private fun clipboardErrors(reply: Reply) {
+        when (reply.code) {
+            200 -> Unit
+            404 -> throw AgentError.Other("This PC's agent doesn't have a clipboard yet. Update the agent on the PC.")
+            413 -> throw AgentError.Other("That text is too long. The limit is 1 MB.")
+            501 -> throw AgentError.Other("This PC can't share its clipboard.")
+            503 -> throw AgentError.Other(reply.text.trim().ifEmpty { "The PC's desktop isn't available right now." })
+            else -> throw AgentError.Other(reply.text.trim().ifEmpty { "The PC answered with error ${reply.code}" })
+        }
+    }
+
     /** `GET /screen`: one JPEG picture of the PC's screen, at most [width] pixels wide. */
     fun screen(pc: Pc, width: Int, quality: Int = 60): ByteArray {
         val reply = call(pc, "GET", "/screen?width=$width&quality=$quality", readTimeoutMs = 10_000)

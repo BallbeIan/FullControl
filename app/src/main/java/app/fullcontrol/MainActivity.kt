@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.fullcontrol.ui.AddPcScreen
+import app.fullcontrol.ui.ClipboardScreen
 import app.fullcontrol.ui.CommandsScreen
 import app.fullcontrol.ui.DetailScreen
 import app.fullcontrol.ui.FullControlTheme
@@ -95,6 +96,7 @@ fun AppRoot(vm: MainViewModel, onUnlock: () -> Unit = {}) {
                 Route.Relay -> RelayScreen(vm)
                 is Route.Detail -> DetailScreen(vm, route.pcId)
                 is Route.Commands -> CommandsScreen(vm, route.pcId, route.initial)
+                is Route.Clipboard -> ClipboardScreen(vm, route.pcId)
                 is Route.Screen -> ScreenViewScreen(vm, route.pcId)
             }
             ToastHost(

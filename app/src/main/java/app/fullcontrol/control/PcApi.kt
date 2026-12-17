@@ -36,7 +36,7 @@ sealed interface InputEvent {
 }
 
 /** The groups of things a PC can be asked to do. An agent lists the ones it supports in `/info`. */
-enum class Feature(val id: String) { Power("power"), Commands("commands"), Screen("screen"), PowerShell("powershell") }
+enum class Feature(val id: String) { Power("power"), Commands("commands"), Screen("screen"), PowerShell("powershell"), Clipboard("clipboard") }
 
 /**
  * Everything the app can ask a PC to do. [AgentPcApi] talks to the PC's agent for what it reports it can do;
@@ -61,6 +61,12 @@ interface PcApi {
     /** Times the network between the phone and the PC, see [app.fullcontrol.net.AgentClient.linkTest]. */
     suspend fun linkTest(): app.fullcontrol.net.AgentClient.LinkTest
     suspend fun input(event: InputEvent)
+
+    /** The text on the PC's clipboard ("" if there is none). */
+    suspend fun clipboard(): String
+
+    /** Puts [text] on the PC's clipboard. */
+    suspend fun setClipboard(text: String)
 }
 
 /** A real PC through its agent. Only what the agent listed in [capabilities] is supported. */
@@ -89,6 +95,16 @@ class AgentPcApi(private val client: AgentClient, private val pc: Pc, private va
     override suspend fun screen(width: Int): ByteArray {
         if (!supports(Feature.Screen)) nope()
         return withContext(Dispatchers.IO) { client.screen(pc, width) }
+    }
+
+    override suspend fun clipboard(): String {
+        if (!supports(Feature.Clipboard)) throw AgentError.Other("This PC's agent has no clipboard yet. Update the agent on the PC.")
+        return withContext(Dispatchers.IO) { client.getClipboard(pc).text }
+    }
+
+    override suspend fun setClipboard(text: String) {
+        if (!supports(Feature.Clipboard)) throw AgentError.Other("This PC's agent has no clipboard yet. Update the agent on the PC.")
+        withContext(Dispatchers.IO) { client.setClipboard(pc, text) }
     }
 
     override suspend fun linkTest() = withContext(Dispatchers.IO) { client.linkTest(pc) }
@@ -166,4 +182,6 @@ object UnsupportedApi : PcApi {
     override fun screenStream(width: Int, onOpened: (app.fullcontrol.net.AgentClient.ScreenStream) -> Unit): Flow<ByteArray> = nope()
     override suspend fun linkTest() = nope()
     override suspend fun input(event: InputEvent) = nope()
+    override suspend fun clipboard() = nope()
+    override suspend fun setClipboard(text: String) = nope()
 }

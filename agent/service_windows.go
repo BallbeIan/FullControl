@@ -89,7 +89,7 @@ func startService(port int) (stop func(), err error) {
 
 	sv := services{
 		pw: servicePower{sup: sup}, sh: osShell{}, scr: helperPresence{}, in: helperPresence{},
-		screenRoute: sup.proxy(), inputRoute: sup.proxy(),
+		screenRoute: sup.proxy(), inputRoute: sup.proxy(), clipRoute: sup.proxy(),
 	}
 	srv := &http.Server{
 		Handler:   newHandler(token, sv, powerDelay),

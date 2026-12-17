@@ -138,7 +138,7 @@ jobs:
 
           $info = curl.exe -sk -H $auth https://localhost:18443/info
           Write-Host "info: $info"
-          foreach ($c in 'power', 'commands', 'screen') { if ($info -notmatch "`"$c`"") { Fail "capability $c missing" } }
+          foreach ($c in 'power', 'commands', 'screen', 'clipboard') { if ($info -notmatch "`"$c`"") { Fail "capability $c missing" } }
 
           '{"command":"whoami"}' | Set-Content -NoNewline "$env:RUNNER_TEMP\run.json"
           $who = curl.exe -sk -X POST -H $auth -H 'Content-Type: application/json' --data-binary "@$env:RUNNER_TEMP\run.json" https://localhost:18443/run
@@ -163,6 +163,12 @@ jobs:
           $code = curl.exe -sk -o "$env:RUNNER_TEMP\screen.jpg" -w "%{http_code}" -H $auth 'https://localhost:18443/screen?width=640'
           Write-Host "screen via the helper: HTTP $code, $((Get-Item "$env:RUNNER_TEMP\screen.jpg").Length) bytes"
           if ($code -ne '200') { Get-Content "$env:RUNNER_TEMP\screen.jpg" -ErrorAction SilentlyContinue | Write-Host }
+          # The clipboard goes through the same helper: put text on it, read it back.
+          '{"text":"fullcontrol clipboard check"}' | Set-Content -NoNewline "$env:RUNNER_TEMP\clip.json"
+          $setCode = curl.exe -sk -o NUL -w "%{http_code}" -X POST -H $auth -H 'Content-Type: application/json' --data-binary "@$env:RUNNER_TEMP\clip.json" https://localhost:18443/clipboard
+          $clip = curl.exe -sk -H $auth https://localhost:18443/clipboard
+          Write-Host "clipboard via the helper: set HTTP $setCode, read $clip"
+          if ($code -eq '200' -and ($setCode -ne '200' -or $clip -notmatch 'fullcontrol clipboard check')) { Fail 'the clipboard did not round-trip through the helper' }
           Get-Process fullcontrol-agent | Select-Object Id, SessionId, ProcessName | Format-Table | Out-String | Write-Host
           Get-Content "$dir\agent.log" -ErrorAction SilentlyContinue | Write-Host
 

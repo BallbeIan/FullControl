@@ -121,6 +121,15 @@ class AgentClientTest {
     }
 
     @Test
+    fun theClipboardGoesBothWays() {
+        val text = "héllo from the phone 🙂\nsecond line"
+        client.setClipboard(pc(), text)
+        val back = client.getClipboard(pc())
+        assertEquals(text, back.text)
+        assertTrue(!back.truncated)
+    }
+
+    @Test
     fun theLinkTestMeasuresTheNetwork() {
         val result = client.linkTest(pc(), kilobytes = 128)
         assertEquals(128, result.downloadKilobytes)

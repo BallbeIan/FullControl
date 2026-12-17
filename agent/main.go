@@ -95,9 +95,9 @@ func runAgent(args []string) {
 		fatal(err)
 	}
 
-	svc := services{pw: osPower{}, sh: osShell{}, scr: osScreen{}, in: osInput{}}
+	svc := services{pw: osPower{}, sh: osShell{}, scr: osScreen{}, in: osInput{}, clip: osClipboard{}}
 	if *dryRun {
-		svc = services{pw: dryRunPower{}, sh: dryRunShell{}, scr: dryRunScreen{}, in: dryRunInput{}}
+		svc = services{pw: dryRunPower{}, sh: dryRunShell{}, scr: dryRunScreen{}, in: dryRunInput{}, clip: &dryRunClipboard{}}
 		log.Print("dry run: power actions, commands and mouse/keyboard input are only logged, and the screen is a test pattern")
 	}
 
@@ -198,6 +198,11 @@ func newHandler(token string, svc services, delay time.Duration) http.Handler {
 	}
 	mux.Handle("/screen/ack", ack)
 	mux.Handle("/input", input)
+	clip := svc.clipRoute
+	if clip == nil {
+		clip = clipboardHandler(svc.clip)
+	}
+	mux.Handle("/clipboard", clip)
 	return requireToken(token, mux)
 }
 

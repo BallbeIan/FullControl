@@ -114,6 +114,7 @@ uses to switch controls on or off.
   `{"type":"key","key":"c","modifiers":["ctrl"]}` (named keys: enter, esc, backspace, tab, delete, space, arrows, home,
   end, pageup, pagedown, win, f1 to f12). Uses `SendInput`; Windows refuses input into windows running as administrator
   unless the agent is elevated too. Two left clicks within 0.7 s and about 3% of the screen of each other land on exactly the same spot, so two taps on a phone count as a double click.
+- `GET /clipboard` returns `{"text":"...","truncated":false}`, the text on the PC's clipboard (`""` if it holds no text; cut at 1 MB), and `POST /clipboard` with `{"text":"..."}` puts text there (`413` over 1 MB). Text only. Line endings are converted (`\n` on the phone side, `\r\n` on Windows). The text is never written to the log, only its length. In service mode the signed-in desktop's helper answers, like the screen. Agent 1.28 and newer (`"clipboard"` in `capabilities`).
 
 Errors: `401` bad token, `400` bad request, `404` unknown route or action, `405` wrong method, `501` unsupported,
 `503` screen not capturable.

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -46,6 +47,7 @@ fun DetailScreen(vm: MainViewModel, pcId: String) {
     val powerOn = online && vm.supports(pc, Feature.Power)
     val commandsOn = online && vm.supports(pc, Feature.Commands)
     val screenOn = online && vm.supports(pc, Feature.Screen)
+    val clipboardOn = online && vm.supports(pc, Feature.Clipboard)
     val needsNewerAgent = "This PC's agent can't do this yet. It arrives in a newer agent."
     var confirmPower by remember { mutableStateOf<PowerAction?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
@@ -137,6 +139,19 @@ fun DetailScreen(vm: MainViewModel, pcId: String) {
                 }
             }
             if (online && !powerOn) FooterText(needsNewerAgent)
+        }
+
+        // ---- Clipboard ----
+        item {
+            Spacer(Modifier.padding(top = 20.dp))
+            Grouped {
+                ListRow(
+                    "Clipboard", subtitle = "Copy and paste between this phone and the PC", enabled = clipboardOn,
+                    onClick = { vm.open(Route.Clipboard(pc.id)) },
+                    leading = { Squircle(Icons.Rounded.ContentPaste, Hue.orange) }, trailing = { Chevron() },
+                )
+            }
+            if (online && !clipboardOn) FooterText("The clipboard needs the FullControl agent 1.28 or newer on this PC. Update it from the PC's window.")
         }
 
         // ---- Commands, last ----

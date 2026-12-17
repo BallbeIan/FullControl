@@ -41,7 +41,7 @@ func runHelper(args []string) {
 	}
 	log.Printf("helper: running in session %d on port %d", currentSessionID(), *port)
 	srv := &http.Server{
-		Handler:           helperHandler(secret, services{pw: osPower{}, scr: osScreen{}, in: osInput{}}),
+		Handler:           helperHandler(secret, services{pw: osPower{}, scr: osScreen{}, in: osInput{}, clip: osClipboard{}}),
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 	}
@@ -55,6 +55,7 @@ func helperHandler(secret string, svc services) http.Handler {
 	mux.Handle("/screen/stream", streamHandler(svc.scr))
 	mux.Handle("/screen/ack", ackHandler())
 	mux.Handle("/input", inputHandler(svc.in))
+	mux.Handle("/clipboard", clipboardHandler(svc.clip))
 	mux.HandleFunc("/lock", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "use POST", http.StatusMethodNotAllowed)

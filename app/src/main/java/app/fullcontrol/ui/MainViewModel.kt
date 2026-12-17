@@ -58,6 +58,7 @@ sealed interface Route {
     data object Add : Route
     data class Detail(val pcId: String) : Route
     data class Commands(val pcId: String, val initial: String = "") : Route
+    data class Clipboard(val pcId: String) : Route
     data class Screen(val pcId: String) : Route
     data object Relay : Route
 }
@@ -378,6 +379,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+
+    // ---- Clipboard ----
+
+    suspend fun clipboardOf(pc: Pc): String = api(pc).clipboard()
+    suspend fun sendClipboard(pc: Pc, text: String) = api(pc).setClipboard(text)
 
     // ---- Commands ----
 
