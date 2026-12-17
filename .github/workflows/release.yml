@@ -61,7 +61,7 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "FILE_VERSION=${version%%-*}" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: agent/go.mod
 
@@ -235,7 +235,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: relay/go.mod
 
