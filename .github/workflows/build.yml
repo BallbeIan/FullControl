@@ -213,6 +213,11 @@ jobs:
               # acknowledge through the service, like the phone does: the answer must be 204 for the stream to keep its pace
               $ack = $http.PostAsync("https://localhost:18443/screen/ack?id=$streamId&n=$frames", $null).Result
               if ($ack.StatusCode -ne 'NoContent') { $ackFailures++ }
+              # The stream only sends a picture when the screen changed, and a still runner desktop changes by chance: move the pointer
+              # (it is drawn in the picture) so that every picture has something new in it.
+              $x = if ($frames % 2) { '0.3' } else { '0.6' }
+              $move = New-Object System.Net.Http.StringContent(('{"type":"move","x":' + $x + ',"y":0.5}'), [Text.Encoding]::UTF8, 'application/json')
+              $null = $http.PostAsync('https://localhost:18443/input', $move).Result
             }
             $seconds = $clock.Elapsed.TotalSeconds
             Write-Host ("live stream: {0} pictures in {1:N1} s = {2:N1} a second, {3:N0} KB each" -f $frames, $seconds, ($frames / $seconds), ($bytes / [Math]::Max($frames, 1) / 1024))
