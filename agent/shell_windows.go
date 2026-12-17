@@ -46,9 +46,17 @@ func init() { commandStarted = jobForCommand }
 // powershellPrefix makes the output UTF-8 and silences progress bars, which would otherwise be printed as text.
 const powershellPrefix = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); "
 
+// powershellScript wraps the person's command so that everything it prints, errors included, comes out as plain text on the output
+// (started with -EncodedCommand, PowerShell would otherwise write its errors to stderr as XML). Errors still make the exit code 1,
+// and an explicit `exit N` or a failing program's exit code is kept.
+func powershellScript(command string) string {
+	return powershellPrefix + "$Error.Clear(); & {\n" + command + "\n} 2>&1 | Out-String -Stream -Width 200 | ForEach-Object { [Console]::Out.WriteLine($_) }; " +
+		"if ($LASTEXITCODE) { exit $LASTEXITCODE } elseif ($Error.Count -gt 0) { exit 1 }"
+}
+
 // powershellEncode is what -EncodedCommand wants: the script as base64 of its UTF-16 little-endian bytes.
 func powershellEncode(command string) string {
-	units := utf16.Encode([]rune(powershellPrefix + command))
+	units := utf16.Encode([]rune(powershellScript(command)))
 	raw := make([]byte, 0, len(units)*2)
 	for _, u := range units {
 		raw = append(raw, byte(u), byte(u>>8))

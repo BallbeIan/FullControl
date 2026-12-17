@@ -238,7 +238,9 @@ class AgentClientTest {
     fun commandsAreSentAndAnswered() {
         val reply = client.run(pc(), "echo hello")
         assertEquals(0, reply.exitCode)
-        assertTrue(reply.output, reply.output.contains("[dry run] not run: echo hello"))
+        assertTrue(reply.output, reply.output.contains("[dry run] not run (cmd): echo hello"))
+        val ps = client.run(pc(), "Get-Date", shell = "powershell")
+        assertTrue(ps.output, ps.output.contains("[dry run] not run (powershell): Get-Date"))
     }
 
     @Test
