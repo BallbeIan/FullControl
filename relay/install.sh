@@ -44,7 +44,7 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/fullcontrol-relay serve
 Restart=always
 RestartSec=5
-# It only needs to listen on a port and send UDP packets.
+# It only needs to listen on a port and send UDP packets (AF_NETLINK is how Go lists the network interfaces).
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -52,7 +52,7 @@ PrivateTmp=yes
 ReadWritePaths=/etc/fullcontrol-relay
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target
